@@ -1,0 +1,26 @@
+# Python / Django
+__pycache__/
+*.py[cod]
+backend/.venv/
+backend/.env
+backend/staticfiles/
+*.sqlite3
+
+# Node / React
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+*.tsbuildinfo
+
+# Local demo seed script (kept local, excluded from git)
+backend/core/management/commands/seed_demo.py
+
+# Local PostgreSQL cluster (if using reproducible local setup)
+.pgdata/
+.pgdata.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

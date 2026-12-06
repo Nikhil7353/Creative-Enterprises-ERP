@@ -1,0 +1,439 @@
+from decimal import Decimal
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+
+from core.models import Notification, ROLE_OWNER, ROLE_PRODUCTION, ROLE_SALES, get_effective_today
+from core.permissions import RoleRequiredPermission, user_has_any_role
+from core.services import log_audit, notify_user
+from masters.models import Item, Unit
+from projects.models import Project
+from .models import BOM, BOMLine, BOMOperation, Quotation, SalesOrder
+from .serializers import BOMSerializer, QuotationSerializer, SalesOrderDetailSerializer, SalesOrderListSerializer
+
+
+def _next_quote_number() -> str:
+    year = get_effective_today().year
+    prefix = f"QTN-{year}-"
+    idx = Quotation.objects.values("quote_number").distinct().count() + 1
+    while Quotation.objects.filter(quote_number=f"{prefix}{idx:03d}").exists():
+        idx += 1
+    return f"{prefix}{idx:03d}"
+
+
+def _next_order_number() -> str:
+    year = get_effective_today().year
+    prefix = f"SO-{year}-"
+    idx = SalesOrder.objects.filter(order_number__startswith=prefix).count() + 1
+    while SalesOrder.objects.filter(order_number=f"{prefix}{idx:03d}").exists():
+        idx += 1
+    return f"{prefix}{idx:03d}"
+
+
+def _next_bom_code() -> str:
+    idx = BOM.objects.values("bom_code").distinct().count() + 1
+    while BOM.objects.filter(bom_code=f"BOM-{idx:03d}").exists():
+        idx += 1
+    return f"BOM-{idx:03d}"
+
+
+class QuotationViewSet(viewsets.ModelViewSet):
+    queryset = Quotation.objects.select_related("project", "customer", "product", "unit", "requirement").all()
+    serializer_class = QuotationSerializer
+    permission_classes = [RoleRequiredPermission]
+    allowed_roles = [ROLE_OWNER, ROLE_SALES]
+    action_roles = {
+        "approve": [ROLE_OWNER],
+        "convert_to_order": [ROLE_OWNER, ROLE_SALES],
+    }
+    filterset_fields = ["project", "customer", "status"]
+    search_fields = ["quote_number", "title", "customer__name", "project__project_code"]
+
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            quote = serializer.save(
+                quote_number=_next_quote_number(),
+                version=1,
+                created_by=self.request.user,
+            )
+            log_audit(
+                actor=self.request.user,
+                module="sales",
+                entity_type="Quotation",
+                entity_id=quote.id,
+                entity_label=f"{quote.quote_number} v{quote.version}",
+                action="CREATE_QUOTATION",
+                new_state=quote.status,
+                project_id=quote.project_id,
+            )
+
+    @action(detail=True, methods=["post"])
+    def create_revision(self, request, pk=None):
+        orig = self.get_object()
+        with transaction.atomic():
+            latest_ver = Quotation.objects.filter(quote_number=orig.quote_number).order_by("-version").first().version
+            orig_prev_status = orig.status
+            if orig.status not in (Quotation.STATUS_SUPERSEDED, Quotation.STATUS_REJECTED):
+                orig.status = Quotation.STATUS_SUPERSEDED
+                orig.save()
+            rev = Quotation.objects.create(
+                quote_number=orig.quote_number,
+                version=latest_ver + 1,
+                project=orig.project,
+                requirement=orig.requirement,
+                customer=orig.customer,
+                product=orig.product,
+                title=request.data.get("title", orig.title),
+                quantity=Decimal(str(request.data.get("quantity", orig.quantity))),
+                unit=orig.unit,
+                dimensions=request.data.get("dimensions", orig.dimensions),
+                load_capacity=request.data.get("load_capacity", orig.load_capacity),
+                finish=request.data.get("finish", orig.finish),
+                wheel_details=request.data.get("wheel_details", orig.wheel_details),
+                estimated_material_cost_inr=Decimal(str(request.data.get("estimated_material_cost_inr", orig.estimated_material_cost_inr))),
+                estimated_labor_cost_inr=Decimal(str(request.data.get("estimated_labor_cost_inr", orig.estimated_labor_cost_inr))),
+                estimated_outside_processing_cost_inr=Decimal(str(request.data.get("estimated_outside_processing_cost_inr", orig.estimated_outside_processing_cost_inr))),
+                selling_price_inr=Decimal(str(request.data.get("selling_price_inr", orig.selling_price_inr))),
+                promised_delivery_date=request.data.get("promised_delivery_date") or orig.promised_delivery_date,
+                notes=request.data.get("notes", orig.notes),
+                created_by=request.user,
+            )
+            log_audit(
+                actor=request.user,
+                module="sales",
+                entity_type="Quotation",
+                entity_id=rev.id,
+                entity_label=f"{rev.quote_number} v{rev.version}",
+                action="CREATE_QUOTATION_REVISION",
+                previous_state=orig_prev_status,
+                new_state=rev.status,
+                project_id=rev.project_id,
+            )
+        return Response(QuotationSerializer(rev).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"])
+    def submit(self, request, pk=None):
+        quote = self.get_object()
+        if quote.status != Quotation.STATUS_DRAFT:
+            raise ValidationError({"detail": "Only Draft quotations can be submitted."})
+        quote.status = Quotation.STATUS_SUBMITTED
+        quote.save()
+        log_audit(
+            actor=request.user,
+            module="sales",
+            entity_type="Quotation",
+            entity_id=quote.id,
+            entity_label=f"{quote.quote_number} v{quote.version}",
+            action="SUBMIT_QUOTATION",
+            previous_state=Quotation.STATUS_DRAFT,
+            new_state=Quotation.STATUS_SUBMITTED,
+            project_id=quote.project_id,
+        )
+        notify_user(
+            recipient=quote.project.owner,
+            title=f"Quotation Approval Needed: {quote.quote_number} v{quote.version}",
+            message=f"{quote.title} for INR {quote.selling_price_inr} submitted for approval.",
+            severity=Notification.SEVERITY_WARNING,
+            link_path=f"/projects/{quote.project_id}",
+            entity_type="Quotation",
+            entity_id=quote.id,
+        )
+        return Response(QuotationSerializer(quote).data)
+
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        if not user_has_any_role(request.user, [ROLE_OWNER]):
+            raise PermissionDenied("Only Owner can approve quotations.")
+        quote = self.get_object()
+        if quote.status not in (Quotation.STATUS_DRAFT, Quotation.STATUS_SUBMITTED):
+            raise ValidationError({"detail": f"Cannot approve quotation in {quote.status} state."})
+        old_status = quote.status
+        quote.status = Quotation.STATUS_APPROVED
+        quote.approved_by = request.user
+        quote.approved_at = timezone.now()
+        quote.save()
+        log_audit(
+            actor=request.user,
+            module="sales",
+            entity_type="Quotation",
+            entity_id=quote.id,
+            entity_label=f"{quote.quote_number} v{quote.version}",
+            action="APPROVE_QUOTATION",
+            previous_state=old_status,
+            new_state=quote.status,
+            project_id=quote.project_id,
+        )
+        return Response(QuotationSerializer(quote).data)
+
+    @action(detail=True, methods=["post"])
+    def accept(self, request, pk=None):
+        quote = self.get_object()
+        if quote.status != Quotation.STATUS_APPROVED:
+            raise ValidationError({"detail": "Quotation must be Approved before marking customer Accepted."})
+        quote.status = Quotation.STATUS_ACCEPTED
+        quote.save()
+        log_audit(
+            actor=request.user,
+            module="sales",
+            entity_type="Quotation",
+            entity_id=quote.id,
+            entity_label=f"{quote.quote_number} v{quote.version}",
+            action="ACCEPT_QUOTATION",
+            previous_state=Quotation.STATUS_APPROVED,
+            new_state=Quotation.STATUS_ACCEPTED,
+            project_id=quote.project_id,
+        )
+        return Response(QuotationSerializer(quote).data)
+
+    @action(detail=True, methods=["post"])
+    def convert_to_order(self, request, pk=None):
+        with transaction.atomic():
+            quote = Quotation.objects.select_for_update(of=("self",)).select_related("project", "customer", "product", "unit", "requirement").get(pk=pk)
+            if quote.status != Quotation.STATUS_ACCEPTED:
+                raise ValidationError({"detail": f"Only Accepted quotations can convert to a Sales Order (current status: {quote.status})."})
+            if hasattr(quote, "converted_order") and quote.converted_order is not None:
+                raise ValidationError({"detail": f"Quotation {quote.quote_number} v{quote.version} was already converted to {quote.converted_order.order_number}."})
+            if quote.requirement and quote.requirement.status != "Approved":
+                raise ValidationError({"detail": "Linked project requirement must be Approved before converting quotation to Sales Order."})
+
+            order = SalesOrder.objects.create(
+                order_number=_next_order_number(),
+                source_quotation=quote,
+                project=quote.project,
+                customer=quote.customer,
+                product=quote.product,
+                title=quote.title,
+                quantity=quote.quantity,
+                unit=quote.unit,
+                committed_delivery_date=quote.promised_delivery_date or quote.project.committed_delivery_date,
+                selling_price_inr=quote.selling_price_inr,
+                specs_snapshot={
+                    "quote_number": f"{quote.quote_number} v{quote.version}",
+                    "dimensions": quote.dimensions,
+                    "load_capacity": quote.load_capacity,
+                    "finish": quote.finish,
+                    "wheel_details": quote.wheel_details,
+                    "requirement_baseline_version": quote.requirement.baseline_version if quote.requirement else None,
+                    "requirement_snapshot": quote.requirement.signed_off_baseline if quote.requirement else None,
+                },
+                cost_estimate_snapshot={
+                    "material_inr": str(quote.estimated_material_cost_inr),
+                    "labor_inr": str(quote.estimated_labor_cost_inr),
+                    "outside_processing_inr": str(quote.estimated_outside_processing_cost_inr),
+                    "total_estimated_cost_inr": str(quote.total_estimated_cost_inr),
+                },
+                created_by=request.user,
+            )
+            if quote.project.status in (Project.STATUS_NEW, Project.STATUS_IN_REVIEW):
+                quote.project.status = Project.STATUS_ACTIVE
+            quote.project.latest_update = f"Sales Order {order.order_number} confirmed from {quote.quote_number} v{quote.version}"
+            quote.project.next_action = "Approve BOM and release Work Order"
+            quote.project.save()
+
+            log_audit(
+                actor=request.user,
+                module="sales",
+                entity_type="SalesOrder",
+                entity_id=order.id,
+                entity_label=order.order_number,
+                action="CONVERT_QUOTATION_TO_ORDER",
+                previous_state=quote.status,
+                new_state=order.status,
+                project_id=order.project_id,
+                sales_order_id=order.id,
+            )
+        return Response(SalesOrderDetailSerializer(order).data, status=status.HTTP_201_CREATED)
+
+
+class SalesOrderViewSet(viewsets.ModelViewSet):
+    queryset = SalesOrder.objects.select_related("project", "customer", "product", "unit", "source_quotation").all()
+    permission_classes = [RoleRequiredPermission]
+    allowed_roles = [ROLE_OWNER, ROLE_SALES]
+    filterset_fields = ["project", "customer", "status"]
+    search_fields = ["order_number", "title", "customer__name", "project__project_code"]
+
+    def get_serializer_class(self):
+        if self.action == "retrieve":
+            return SalesOrderDetailSerializer
+        return SalesOrderListSerializer
+
+
+class BOMViewSet(viewsets.ModelViewSet):
+    queryset = BOM.objects.select_related("product", "sales_order").prefetch_related("lines__item", "lines__unit", "operations").all()
+    serializer_class = BOMSerializer
+    permission_classes = [RoleRequiredPermission]
+    allowed_roles = [ROLE_OWNER, ROLE_PRODUCTION, ROLE_SALES]
+    action_roles = {
+        "approve": [ROLE_OWNER, ROLE_PRODUCTION],
+        "add_line": [ROLE_OWNER, ROLE_PRODUCTION],
+        "add_operation": [ROLE_OWNER, ROLE_PRODUCTION],
+    }
+    filterset_fields = ["product", "sales_order", "status"]
+
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            lines_data = self.request.data.get("lines") or []
+            ops_data = self.request.data.get("operations") or []
+            sales_order = serializer.validated_data.get("sales_order")
+            product = serializer.validated_data.get("product")
+            existing_code = None
+            next_ver = 1
+            if sales_order:
+                prev = BOM.objects.filter(sales_order=sales_order).order_by("-version").first()
+                if prev:
+                    existing_code = prev.bom_code
+                    next_ver = prev.version + 1
+            elif product:
+                prev = BOM.objects.filter(product=product, sales_order__isnull=True).order_by("-version").first()
+                if prev:
+                    existing_code = prev.bom_code
+                    next_ver = prev.version + 1
+
+            bom = serializer.save(bom_code=existing_code or _next_bom_code(), version=next_ver)
+            for ld in lines_data:
+                item = Item.objects.get(pk=ld["item"])
+                unit = Unit.objects.get(pk=ld.get("unit") or item.unit_id)
+                if unit.id != item.unit_id:
+                    raise ValidationError({"lines": f"Unit mismatch for {item.code}: expected {item.unit.code}."})
+                BOMLine.objects.create(
+                    bom=bom,
+                    item=item,
+                    qty_per_unit=Decimal(str(ld["qty_per_unit"])),
+                    unit=unit,
+                    operation_step=ld.get("operation_step", "Cutting"),
+                    notes=ld.get("notes", ""),
+                )
+            for od in ops_data:
+                BOMOperation.objects.create(
+                    bom=bom,
+                    sequence=int(od.get("sequence", 10)),
+                    name=od["name"],
+                    estimated_hours=Decimal(str(od.get("estimated_hours", "1.00"))),
+                    labor_rate_inr=Decimal(str(od.get("labor_rate_inr", "450.00"))),
+                    is_outside_processing=bool(od.get("is_outside_processing", False)),
+                    estimated_outside_cost_inr=Decimal(str(od.get("estimated_outside_cost_inr", "0.00"))),
+                    instructions=od.get("instructions", ""),
+                )
+            log_audit(
+                actor=self.request.user,
+                module="sales",
+                entity_type="BOM",
+                entity_id=bom.id,
+                entity_label=f"{bom.bom_code} v{bom.version}",
+                action="CREATE_BOM",
+                new_state=bom.status,
+                sales_order_id=bom.sales_order_id,
+            )
+
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        bom = self.get_object()
+        if bom.status == BOM.STATUS_APPROVED:
+            raise ValidationError({"detail": "BOM is already approved."})
+        if not bom.lines.exists():
+            raise ValidationError({"detail": "Cannot approve a BOM with no material lines."})
+        with transaction.atomic():
+            old_status = bom.status
+            if bom.sales_order_id:
+                BOM.objects.filter(sales_order=bom.sales_order, status=BOM.STATUS_APPROVED).exclude(pk=bom.pk).update(status=BOM.STATUS_ARCHIVED)
+            elif bom.product_id:
+                BOM.objects.filter(product=bom.product, sales_order__isnull=True, status=BOM.STATUS_APPROVED).exclude(pk=bom.pk).update(status=BOM.STATUS_ARCHIVED)
+            bom.status = BOM.STATUS_APPROVED
+            bom.approved_by = request.user
+            bom.approved_at = timezone.now()
+            bom.save()
+            log_audit(
+                actor=request.user,
+                module="sales",
+                entity_type="BOM",
+                entity_id=bom.id,
+                entity_label=f"{bom.bom_code} v{bom.version}",
+                action="APPROVE_BOM",
+                previous_state=old_status,
+                new_state=BOM.STATUS_APPROVED,
+                sales_order_id=bom.sales_order_id,
+            )
+        return Response(BOMSerializer(bom).data)
+
+    @action(detail=True, methods=["post"])
+    def clone_for_order(self, request, pk=None):
+        src = self.get_object()
+        so_id = request.data.get("sales_order")
+        so = SalesOrder.objects.filter(pk=so_id).first()
+        if not so:
+            raise ValidationError({"sales_order": "Sales order not found."})
+        with transaction.atomic():
+            prev = BOM.objects.filter(sales_order=so).order_by("-version").first()
+            bom_code = prev.bom_code if prev else f"BOM-{so.order_number}"
+            next_ver = (prev.version + 1) if prev else 1
+            bom = BOM.objects.create(
+                bom_code=bom_code,
+                version=next_ver,
+                product=so.product or src.product,
+                sales_order=so,
+                title=f"{so.title} (Order BOM v{next_ver})",
+                status=BOM.STATUS_DRAFT,
+                notes=src.notes,
+            )
+            for ln in src.lines.all():
+                BOMLine.objects.create(
+                    bom=bom,
+                    item=ln.item,
+                    qty_per_unit=ln.qty_per_unit,
+                    unit=ln.unit,
+                    operation_step=ln.operation_step,
+                    notes=ln.notes,
+                )
+            for op in src.operations.all():
+                BOMOperation.objects.create(
+                    bom=bom,
+                    sequence=op.sequence,
+                    name=op.name,
+                    estimated_hours=op.estimated_hours,
+                    labor_rate_inr=op.labor_rate_inr,
+                    is_outside_processing=op.is_outside_processing,
+                    estimated_outside_cost_inr=op.estimated_outside_cost_inr,
+                    instructions=op.instructions,
+                )
+        return Response(BOMSerializer(bom).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"])
+    def add_line(self, request, pk=None):
+        bom = self.get_object()
+        if bom.status != BOM.STATUS_DRAFT:
+            raise ValidationError({"detail": "Only Draft BOMs can be edited; create a new BOM version instead."})
+        item = Item.objects.filter(pk=request.data.get("item")).first()
+        if not item:
+            raise ValidationError({"item": "Item not found."})
+        qty = Decimal(str(request.data.get("qty_per_unit", "0")))
+        if qty <= 0:
+            raise ValidationError({"qty_per_unit": "Quantity per unit must be greater than zero."})
+        line = BOMLine.objects.create(
+            bom=bom,
+            item=item,
+            qty_per_unit=qty,
+            unit=item.unit,
+            operation_step=request.data.get("operation_step", "Cutting"),
+            notes=request.data.get("notes", ""),
+        )
+        return Response(BOMSerializer(bom).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"])
+    def add_operation(self, request, pk=None):
+        bom = self.get_object()
+        if bom.status != BOM.STATUS_DRAFT:
+            raise ValidationError({"detail": "Only Draft BOMs can be edited."})
+        BOMOperation.objects.create(
+            bom=bom,
+            sequence=int(request.data.get("sequence", (bom.operations.count() + 1) * 10)),
+            name=request.data.get("name", "Fabrication"),
+            estimated_hours=Decimal(str(request.data.get("estimated_hours", "1.00"))),
+            labor_rate_inr=Decimal(str(request.data.get("labor_rate_inr", "450.00"))),
+            is_outside_processing=bool(request.data.get("is_outside_processing", False)),
+            estimated_outside_cost_inr=Decimal(str(request.data.get("estimated_outside_cost_inr", "0.00"))),
+            instructions=request.data.get("instructions", ""),
+        )
+        return Response(BOMSerializer(bom).data, status=status.HTTP_201_CREATED)
