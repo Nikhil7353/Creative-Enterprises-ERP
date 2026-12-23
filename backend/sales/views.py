@@ -7,11 +7,12 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from core.models import Notification, ROLE_OWNER, ROLE_PRODUCTION, ROLE_SALES, get_effective_today
-from core.permissions import RoleRequiredPermission, user_has_any_role
+from core.permissions import RoleRequiredPermission, get_users_for_role, user_has_any_role
 from core.services import log_audit, notify_user
 from masters.models import Item, Unit
 from projects.models import Project
 from .models import BOM, BOMLine, BOMOperation, Quotation, SalesOrder
+from .scoping import quotations_for
 from .serializers import BOMSerializer, QuotationSerializer, SalesOrderDetailSerializer, SalesOrderListSerializer
 
 
@@ -40,17 +41,41 @@ def _next_bom_code() -> str:
     return f"BOM-{idx:03d}"
 
 
+def _approvers():
+    """Everyone who can approve quotations: Owner-role users and active superusers."""
+    from django.contrib.auth.models import User
+
+    users = {u.pk: u for u in get_users_for_role(ROLE_OWNER)}
+    users.update({u.pk: u for u in User.objects.filter(is_superuser=True, is_active=True)})
+    return list(users.values())
+
+
 class QuotationViewSet(viewsets.ModelViewSet):
-    queryset = Quotation.objects.select_related("project", "customer", "product", "unit", "requirement").all()
+    queryset = Quotation.objects.select_related("lead", "project", "customer", "product", "unit", "requirement").all()
     serializer_class = QuotationSerializer
     permission_classes = [RoleRequiredPermission]
     allowed_roles = [ROLE_OWNER, ROLE_SALES]
     action_roles = {
         "approve": [ROLE_OWNER],
+        "reject": [ROLE_OWNER],
         "convert_to_order": [ROLE_OWNER, ROLE_SALES],
     }
-    filterset_fields = ["project", "customer", "status"]
+    filterset_fields = ["project", "customer", "status", "lead"]
+
+    def get_queryset(self):
+        return quotations_for(self.request.user, super().get_queryset())
     search_fields = ["quote_number", "title", "customer__name", "project__project_code"]
+
+    def perform_update(self, serializer):
+        # Once submitted, a quote is locked: the Owner approves exactly what Sales sent.
+        if serializer.instance.status != Quotation.STATUS_DRAFT:
+            raise ValidationError({"detail": f"A {serializer.instance.status} quotation cannot be edited. Create a revision instead."})
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        if instance.status != Quotation.STATUS_DRAFT:
+            raise ValidationError({"detail": f"A {instance.status} quotation cannot be deleted."})
+        instance.delete()
 
     def perform_create(self, serializer):
         with transaction.atomic():
@@ -58,6 +83,7 @@ class QuotationViewSet(viewsets.ModelViewSet):
                 quote_number=_next_quote_number(),
                 version=1,
                 created_by=self.request.user,
+                is_demo=False,
             )
             log_audit(
                 actor=self.request.user,
@@ -82,6 +108,7 @@ class QuotationViewSet(viewsets.ModelViewSet):
             rev = Quotation.objects.create(
                 quote_number=orig.quote_number,
                 version=latest_ver + 1,
+                lead=orig.lead,
                 project=orig.project,
                 requirement=orig.requirement,
                 customer=orig.customer,
@@ -100,6 +127,7 @@ class QuotationViewSet(viewsets.ModelViewSet):
                 promised_delivery_date=request.data.get("promised_delivery_date") or orig.promised_delivery_date,
                 notes=request.data.get("notes", orig.notes),
                 created_by=request.user,
+                is_demo=orig.is_demo,
             )
             log_audit(
                 actor=request.user,
@@ -120,6 +148,7 @@ class QuotationViewSet(viewsets.ModelViewSet):
         if quote.status != Quotation.STATUS_DRAFT:
             raise ValidationError({"detail": "Only Draft quotations can be submitted."})
         quote.status = Quotation.STATUS_SUBMITTED
+        quote.submitted_at = timezone.now()
         quote.save()
         log_audit(
             actor=request.user,
@@ -132,15 +161,19 @@ class QuotationViewSet(viewsets.ModelViewSet):
             new_state=Quotation.STATUS_SUBMITTED,
             project_id=quote.project_id,
         )
-        notify_user(
-            recipient=quote.project.owner,
-            title=f"Quotation Approval Needed: {quote.quote_number} v{quote.version}",
-            message=f"{quote.title} for INR {quote.selling_price_inr} submitted for approval.",
-            severity=Notification.SEVERITY_WARNING,
-            link_path=f"/projects/{quote.project_id}",
-            entity_type="Quotation",
-            entity_id=quote.id,
-        )
+        submitter = request.user.get_full_name() or request.user.username
+        for owner in _approvers():
+            notify_user(
+                recipient=owner,
+                title=f"Quotation Approval Needed: {quote.quote_number} v{quote.version}",
+                message=f"{submitter} submitted {quote.title} for {quote.customer.name} (INR {quote.selling_price_inr}).",
+                severity=Notification.SEVERITY_WARNING,
+                link_path="/admin/approvals",
+                entity_type="Quotation",
+                entity_id=quote.id,
+                target_role=ROLE_OWNER,
+                is_demo=False,
+            )
         return Response(QuotationSerializer(quote).data)
 
     @action(detail=True, methods=["post"])
@@ -154,6 +187,7 @@ class QuotationViewSet(viewsets.ModelViewSet):
         quote.status = Quotation.STATUS_APPROVED
         quote.approved_by = request.user
         quote.approved_at = timezone.now()
+        quote.rejection_reason = ""
         quote.save()
         log_audit(
             actor=request.user,
@@ -166,6 +200,58 @@ class QuotationViewSet(viewsets.ModelViewSet):
             new_state=quote.status,
             project_id=quote.project_id,
         )
+        if quote.created_by and quote.created_by != request.user:
+            notify_user(
+                recipient=quote.created_by,
+                title=f"Quotation Approved: {quote.quote_number} v{quote.version}",
+                message=f"{quote.title} is approved and can be sent to {quote.customer.name}.",
+                severity=Notification.SEVERITY_INFO,
+                link_path="/sales/quotations",
+                entity_type="Quotation",
+                entity_id=quote.id,
+                is_demo=False,
+            )
+        return Response(QuotationSerializer(quote).data)
+
+    @action(detail=True, methods=["post"])
+    def reject(self, request, pk=None):
+        """Owner sends a submitted quotation back to Sales with a reason; it returns to Draft for editing."""
+        if not user_has_any_role(request.user, [ROLE_OWNER]):
+            raise PermissionDenied("Only Owner can reject quotations.")
+        quote = self.get_object()
+        if quote.status != Quotation.STATUS_SUBMITTED:
+            raise ValidationError({"detail": f"Only submitted quotations can be sent back (this one is {quote.status})."})
+        reason = (request.data.get("reason") or "").strip()
+        if len(reason) < 5:
+            raise ValidationError({"reason": "Tell Sales what to change (at least 5 characters)."})
+        quote.status = Quotation.STATUS_DRAFT
+        quote.rejection_reason = reason
+        quote.rejected_by = request.user
+        quote.rejected_at = timezone.now()
+        quote.save()
+        log_audit(
+            actor=request.user,
+            module="sales",
+            entity_type="Quotation",
+            entity_id=quote.id,
+            entity_label=f"{quote.quote_number} v{quote.version}",
+            action="REJECT_QUOTATION",
+            previous_state=Quotation.STATUS_SUBMITTED,
+            new_state=Quotation.STATUS_DRAFT,
+            reason=reason,
+            project_id=quote.project_id,
+        )
+        if quote.created_by:
+            notify_user(
+                recipient=quote.created_by,
+                title=f"Quotation Sent Back: {quote.quote_number} v{quote.version}",
+                message=f"Changes needed: {reason}",
+                severity=Notification.SEVERITY_WARNING,
+                link_path="/sales/quotations",
+                entity_type="Quotation",
+                entity_id=quote.id,
+                is_demo=False,
+            )
         return Response(QuotationSerializer(quote).data)
 
     @action(detail=True, methods=["post"])

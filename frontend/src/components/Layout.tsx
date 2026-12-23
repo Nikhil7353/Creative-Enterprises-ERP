@@ -1,28 +1,40 @@
-import React, { useEffect, useState } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
-import {
-  Activity,
-  Bell,
-  CalendarClock,
-  ClipboardCheck,
-  Database,
-  Factory,
-  FolderKanban,
-  IndianRupee,
-  LayoutDashboard,
-  LogOut,
-  Menu,
-  Package,
-  Search,
-  ShoppingCart,
-  Tablet,
-  Truck,
-  Warehouse,
-} from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Activity, ArrowRight, Bell, CalendarClock, LogOut, Mail, Menu, Search, UserCheck } from 'lucide-react';
 import { api } from '../api/client';
+import { ROLE_DESCRIPTIONS, getDefaultRouteForUser, getNavItemsForUser, isOwner, isSalesUser } from '../config/rbac';
 import { useAuth } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
+import brandLogo from '../creative-enterprises-logo.svg';
+import { EntityAvatar, Modal } from './ui';
 import type { NotificationItem } from '../types/erp';
+
+const SEVERITY_LABEL: Record<string, string> = { info: 'Info', warning: 'Needs action', alert: 'Urgent' };
+
+function notificationTime(iso: string) {
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? 'yesterday' : `${days} days ago`;
+}
+
+/** Where "Open" takes you; leads open straight on the lead. */
+function notificationTarget(n: NotificationItem) {
+  if (n.entity_type === 'Lead' && n.entity_id && n.link_path.startsWith('/sales/leads')) {
+    return `/sales/leads?lead=${encodeURIComponent(n.entity_id)}`;
+  }
+  return n.link_path;
+}
+
+function notificationActionLabel(n: NotificationItem) {
+  if (n.entity_type === 'Lead' && n.link_path.startsWith('/sales/leads')) return 'Open lead';
+  if (n.link_path.startsWith('/admin/approvals')) return 'Open approvals';
+  if (n.link_path.startsWith('/admin/indiamart')) return 'Open IndiaMART';
+  if (n.link_path.startsWith('/sales/quotations')) return 'Open quotations';
+  return 'Open';
+}
 
 interface SearchResult {
   type: string;
@@ -32,8 +44,7 @@ interface SearchResult {
 }
 
 export function Layout() {
-  const { user, logout, hasRole } = useAuth();
-  const { showSuccess, showError } = useToast();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -41,21 +52,65 @@ export function Layout() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [effectiveToday, setEffectiveToday] = useState<string>('');
-  const [demoDate, setDemoDate] = useState<string>('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const profileRef = useRef<HTMLDivElement | null>(null);
+  const notifRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.select();
+      } else if (e.key === 'Escape') {
+        setSearchOpen(false);
+        setProfileOpen(false);
+        setNotifOpen(false);
+      }
+    };
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (profileRef.current && !profileRef.current.contains(target)) {
+        setProfileOpen(false);
+      }
+      if (notifRef.current && !notifRef.current.contains(target)) {
+        setNotifOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onDocClick);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onDocClick);
+    };
+  }, []);
+
+  const [approvalCount, setApprovalCount] = useState(0);
+  const [indiamartOverdue, setIndiamartOverdue] = useState(0);
+  const ownerView = isOwner(user);
+
+  const loadApprovalCount = () => {
+    if (!ownerView) return;
+    api
+      .get<{ total: number; indiamart_overdue?: number }>('/admin/approvals/count/')
+      .then((res) => {
+        setApprovalCount(res.total);
+        setIndiamartOverdue(res.indiamart_overdue || 0);
+      })
+      .catch(() => {});
+  };
 
   const loadTopState = () => {
+    loadApprovalCount();
     api
       .get<NotificationItem[]>('/notifications/')
       .then((data) => setNotifications(data))
       .catch(() => {});
     api
-      .get<{ demo_date: string | null; effective_today: string }>('/demo-config/')
-      .then((cfg) => {
-        setEffectiveToday(cfg.effective_today);
-        setDemoDate(cfg.demo_date || '');
-      })
+      .get<{ effective_today: string }>('/demo-config/')
+      .then((cfg) => setEffectiveToday(cfg.effective_today))
       .catch(() => {});
   };
 
@@ -63,9 +118,11 @@ export function Layout() {
     loadTopState();
     const onRefresh = () => loadTopState();
     window.addEventListener('ce-erp-refresh', onRefresh);
-    const timer = setInterval(loadTopState, 20000);
+    window.addEventListener('ce-erp-approvals-changed', onRefresh);
+    const timer = setInterval(loadTopState, 25000);
     return () => {
       window.removeEventListener('ce-erp-refresh', onRefresh);
+      window.removeEventListener('ce-erp-approvals-changed', onRefresh);
       clearInterval(timer);
     };
   }, []);
@@ -84,11 +141,25 @@ export function Layout() {
           setSearchOpen(true);
         })
         .catch(() => {});
-    }, 200);
+    }, 220);
     return () => clearTimeout(t);
   }, [searchQuery]);
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
+  const additionalRoles = user?.roles.filter((role) => role !== user.primary_role) ?? [];
+
+  const [openNotif, setOpenNotif] = useState<NotificationItem | null>(null);
+
+  function openNotification(n: NotificationItem) {
+    setNotifOpen(false);
+    setOpenNotif(n);
+    if (!n.is_read) markRead(n.id);
+  }
+
+  function goToNotification(n: NotificationItem) {
+    setOpenNotif(null);
+    navigate(notificationTarget(n));
+  }
 
   async function markRead(id: number, link?: string) {
     try {
@@ -112,34 +183,8 @@ export function Layout() {
     }
   }
 
-  async function updateDemoDate(newDate: string | null) {
-    try {
-      const res = await api.patch<{ demo_date: string | null; effective_today: string }>('/demo-config/', {
-        demo_date: newDate,
-      });
-      setDemoDate(res.demo_date || '');
-      setEffectiveToday(res.effective_today);
-      showSuccess(`Business date updated to ${res.effective_today} (Asia/Kolkata).`);
-      window.dispatchEvent(new CustomEvent('ce-erp-refresh'));
-    } catch (err) {
-      showError(err instanceof Error ? err.message : 'Unable to update demo date');
-    }
-  }
-
-  const navLinks = [
-    { to: '/', label: 'Owner Dashboard', icon: LayoutDashboard, end: true },
-    { to: '/projects', label: 'Projects & Enquiries', icon: FolderKanban },
-    { to: '/orders', label: 'Sales Orders', icon: Package },
-    { to: '/stores', label: 'Inventory', icon: Warehouse },
-    { to: '/purchasing', label: 'Purchasing & Receiving', icon: ShoppingCart },
-    { to: '/production', label: 'Production Board', icon: Factory },
-    { to: '/production/tablet', label: 'Shop Floor Work Orders', icon: Tablet },
-    { to: '/quality', label: 'Quality Control & Rework', icon: ClipboardCheck },
-    { to: '/dispatch', label: 'Dispatch & Shipments', icon: Truck },
-    { to: '/finance', label: 'Finance & Billing', icon: IndianRupee },
-    { to: '/masters', label: 'Master Data', icon: Database },
-    { to: '/activity', label: 'Audit & Activity', icon: Activity },
-  ];
+  const navItems = getNavItemsForUser(user);
+  const sections = Array.from(new Set(navItems.map((n) => n.section || 'Workspace')));
 
   return (
     <div className="erp-shell">
@@ -148,35 +193,56 @@ export function Layout() {
         onClick={() => setSidebarOpen(false)}
       />
 
-      <aside className={`erp-sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Module Navigation">
-        <div className="erp-brand">
-          <div className="erp-brand-title">Creative Enterprises</div>
-          <div className="erp-brand-sub">Pune Manufacturing ERP · Demo</div>
+      <aside className={`erp-sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Role Navigation">
+        <div className="erp-sidebar-inner">
+          <div className="erp-brand">
+            <img src={brandLogo} width="48" height="48" alt="" />
+            <div className="erp-sidebar-wordmark">
+              <strong>Creative Enterprises</strong>
+              <span>Manufacturing Excellence</span>
+            </div>
         </div>
 
         <nav className="erp-nav-group">
-          <div className="erp-nav-section">Operations</div>
-          {navLinks.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                onClick={() => setSidebarOpen(false)}
-                className={({ isActive }) => `erp-nav-link ${isActive ? 'active' : ''}`}
-              >
-                <Icon size={17} />
-                <span>{item.label}</span>
-              </NavLink>
-            );
-          })}
+          {sections.map((section) => (
+            <React.Fragment key={section}>
+              <div className="erp-nav-section">{section}</div>
+              {navItems
+                .filter((item) => (item.section || 'Workspace') === section)
+                .map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.end}
+                      onClick={() => setSidebarOpen(false)}
+                      className={({ isActive }) => `erp-nav-link ${isActive ? 'active' : ''}`}
+                    >
+                      <Icon size={17} />
+                      <span>{item.label}</span>
+                      {item.badge === 'approvals' && approvalCount > 0 && (
+                        <span className="nav-count" aria-label={`${approvalCount} waiting`}>
+                          {approvalCount > 99 ? '99+' : approvalCount}
+                        </span>
+                      )}
+                      {item.badge === 'indiamart' && indiamartOverdue > 0 && (
+                        <span className="nav-count" aria-label={`${indiamartOverdue} not called in time`}>
+                          {indiamartOverdue > 99 ? '99+' : indiamartOverdue}
+                        </span>
+                      )}
+                      {item.soon && <span className="nav-soon">Soon</span>}
+                    </NavLink>
+                  );
+                })}
+            </React.Fragment>
+          ))}
         </nav>
 
-        <div style={{ marginTop: 'auto', padding: '14px 16px', borderTop: '1px solid rgba(255,255,255,0.1)', fontSize: 12 }}>
-          <div style={{ color: '#94a3b8' }}>Signed in as</div>
-          <div style={{ fontWeight: 600, color: '#ffffff', marginTop: 2 }}>{user?.full_name}</div>
-          <div style={{ color: '#93c5fd', fontSize: 11 }}>{user?.primary_role} Role</div>
+        <footer className="sidebar-account">
+          <EntityAvatar name={user?.full_name || user?.username || 'U'} size={32} />
+          <div><strong>{user?.full_name || user?.username}</strong><small>{user?.primary_role} Role</small></div>
+        </footer>
         </div>
       </aside>
 
@@ -195,13 +261,20 @@ export function Layout() {
               <Search
                 size={15}
                 color="#64748b"
-                style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }}
+                style={{
+                  position: 'absolute',
+                  left: 11,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  zIndex: 1,
+                  pointerEvents: 'none',
+                }}
               />
               <input
                 type="search"
                 className="input"
                 style={{ paddingLeft: 32 }}
-                placeholder="Search project, order, work order, purchase order, item or customer..."
+                placeholder="Search leads, tasks, contacts, companies..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onFocus={() => searchResults.length > 0 && setSearchOpen(true)}
@@ -210,10 +283,10 @@ export function Layout() {
               />
               {searchOpen && searchResults.length > 0 && (
                 <div
-                  className="card"
+                  className="ui-popover"
                   style={{
                     position: 'absolute',
-                    top: 'calc(100% + 4px)',
+                    top: 'calc(100% + 6px)',
                     left: 0,
                     right: 0,
                     zIndex: 50,
@@ -237,8 +310,8 @@ export function Layout() {
                         alignItems: 'center',
                         padding: '9px 12px',
                         border: 'none',
-                        borderBottom: '1px solid #f1f5f9',
-                        background: '#ffffff',
+                        borderBottom: '1px solid rgba(226, 232, 240, 0.6)',
+                        background: 'transparent',
                         cursor: 'pointer',
                         textAlign: 'left',
                       }}
@@ -256,74 +329,35 @@ export function Layout() {
           </div>
 
           <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
-            {/* Controlled Business Date indicator */}
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '4px 10px',
-                borderRadius: 6,
-                backgroundColor: demoDate ? '#FFF4E8' : '#F8FAFC',
-                border: demoDate ? '1px solid #FDBA74' : '1px solid #DBE3EE',
-                fontSize: 12,
-                color: demoDate ? '#C2410C' : '#334155',
-                fontWeight: 600,
-              }}
-              title="Effective business date in Asia/Kolkata"
+            <div className="topbar-date"
+              title="Business Date (Asia/Kolkata)"
             >
               <CalendarClock size={14} />
-              <span>{demoDate ? `Demo Date: ${effectiveToday}` : `Today (IST): ${effectiveToday || '...'}`}</span>
-              {hasRole('Owner') && demoDate && (
-                <button
-                  type="button"
-                  onClick={() => updateDemoDate(null)}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: '#C2410C',
-                    cursor: 'pointer',
-                    textDecoration: 'underline',
-                    fontSize: 11,
-                    padding: 0,
-                  }}
-                >
-                  Reset
-                </button>
-              )}
+              <span>{effectiveToday ? `IST: ${effectiveToday}` : 'IST'}</span>
             </div>
 
-            {/* Notifications */}
-            <div style={{ position: 'relative' }}>
+            <div style={{ position: 'relative' }} ref={notifRef}>
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="topbar-circle"
                 onClick={() => {
                   loadTopState();
+                  setProfileOpen(false);
                   setNotifOpen((o) => !o);
                 }}
-                aria-label="Notifications"
+                aria-expanded={notifOpen}
+                aria-label={`Notifications (${unreadCount} unread)`}
+                title={`Notifications (${unreadCount} unread)`}
               >
                 <Bell size={16} />
                 {unreadCount > 0 && (
-                  <span
-                    style={{
-                      backgroundColor: '#C2410C',
-                      color: '#ffffff',
-                      borderRadius: 999,
-                      padding: '1px 6px',
-                      fontSize: 11,
-                      fontWeight: 700,
-                    }}
-                  >
-                    {unreadCount}
-                  </span>
+                  <span className="topbar-unread-dot" aria-hidden="true" />
                 )}
               </button>
 
               {notifOpen && (
                 <div
-                  className="card"
+                  className="ui-popover"
                   style={{
                     position: 'absolute',
                     right: 0,
@@ -335,7 +369,7 @@ export function Layout() {
                     zIndex: 55,
                   }}
                 >
-                  <div className="card-header" style={{ padding: '10px 14px' }}>
+                  <div className="card-header" style={{ padding: '10px 14px', backgroundColor: 'rgba(248, 250, 252, 0.7)' }}>
                     <span style={{ fontWeight: 700, fontSize: 13 }}>Notifications ({unreadCount} unread)</span>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={markAllRead}>
                       Mark all read
@@ -349,11 +383,23 @@ export function Layout() {
                     notifications.slice(0, 20).map((n) => (
                       <div
                         key={n.id}
-                        onClick={() => markRead(n.id, n.link_path || undefined)}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openNotification(n)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openNotification(n);
+                          }
+                        }}
                         style={{
                           padding: '10px 14px',
-                          borderBottom: '1px solid #f1f5f9',
-                          backgroundColor: n.is_read ? '#ffffff' : n.severity === 'info' ? '#eff6ff' : '#FFF4E8',
+                          borderBottom: '1px solid rgba(226, 232, 240, 0.6)',
+                          backgroundColor: n.is_read
+                            ? 'transparent'
+                            : n.severity === 'info'
+                              ? 'rgba(239, 246, 255, 0.72)'
+                              : 'rgba(255, 244, 232, 0.78)',
                           cursor: 'pointer',
                         }}
                       >
@@ -363,7 +409,8 @@ export function Layout() {
                           </strong>
                           {!n.is_read && <span className="badge badge-orange">New</span>}
                         </div>
-                        <div style={{ fontSize: 12, color: '#475569', marginTop: 3 }}>{n.message}</div>
+                        <div className="notif-item-message">{n.message}</div>
+                        <div className="notif-item-time">{notificationTime(n.created_at)}</div>
                       </div>
                     ))
                   )}
@@ -371,29 +418,155 @@ export function Layout() {
               )}
             </div>
 
-            {/* Active Role + Switch / Logout */}
-            <Link to="/login" className="btn btn-secondary btn-sm" title="Switch team member role">
-              Switch Role: <strong>{user?.primary_role}</strong>
-            </Link>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                logout();
-                navigate('/login');
-              }}
-              aria-label="Sign out"
-            >
-              <LogOut size={15} />
-              <span>Sign Out</span>
-            </button>
+            {/* User Profile Dropdown */}
+            <div style={{ position: 'relative' }} ref={profileRef}>
+              <button
+                type="button"
+                className="topbar-circle topbar-profile"
+                title={user?.full_name || user?.username}
+                onClick={() => {
+                  setNotifOpen(false);
+                  setProfileOpen((o) => !o);
+                }}
+                aria-haspopup="menu"
+                aria-expanded={profileOpen}
+                aria-label="User profile menu"
+              >
+                <EntityAvatar name={user?.full_name || user?.username || 'U'} size={32} />
+              </button>
+
+              {profileOpen && (
+                <div
+                  className="ui-popover profile-popover"
+                  role="menu"
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 'calc(100% + 6px)',
+                    width: 310,
+                    maxWidth: '92vw',
+                    zIndex: 60,
+                  }}
+                >
+                  {/* Profile Header */}
+                  <div
+                    style={{
+                      padding: '14px 16px',
+                      backgroundColor: 'rgba(248, 250, 252, 0.7)',
+                      borderBottom: '1px solid rgba(203, 213, 225, 0.6)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 12,
+                    }}
+                  >
+                    <EntityAvatar name={user?.full_name || user?.username || 'U'} size={38} />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14, color: '#0f172a' }}>
+                        {user?.full_name || user?.username}
+                      </div>
+                      <div style={{ fontSize: 12, color: '#64748b' }}>@{user?.username} · ID #{user?.id}</div>
+                    </div>
+                    <span className="badge badge-blue">{user?.primary_role}</span>
+                  </div>
+
+                  {/* Account Details */}
+                  <div style={{ padding: '12px 16px', display: 'grid', gap: 9, fontSize: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#334155' }}>
+                      <Mail size={14} color="#64748b" style={{ flexShrink: 0 }} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {user?.email || 'No email configured'}
+                      </span>
+                    </div>
+                    {additionalRoles.length > 0 && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#334155' }}>
+                        <UserCheck size={14} color="#64748b" style={{ flexShrink: 0 }} />
+                        <span>Additional roles: <strong>{additionalRoles.join(', ')}</strong></span>
+                      </div>
+                    )}
+                    <div className="profile-scope">
+                      <strong>Access scope</strong>
+                      {ROLE_DESCRIPTIONS[user?.primary_role || ''] || 'Role-based ERP access'}
+                    </div>
+                  </div>
+
+                  {/* Quick Actions */}
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderTop: '1px solid rgba(226, 232, 240, 0.7)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
+                      backgroundColor: 'rgba(248, 250, 252, 0.62)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        navigate(isSalesUser(user) ? '/sales/logs' : getDefaultRouteForUser(user));
+                      }}
+                    >
+                      <Activity size={14} />
+                      <span>{isSalesUser(user) ? 'My Activity' : 'Workspace'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm profile-signout"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        logout();
+                        navigate('/login');
+                      }}
+                    >
+                      <LogOut size={14} />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
-        <main className="erp-content">
-          <Outlet />
-        </main>
+        <div className="erp-page-scroll">
+          <main className="erp-content">
+            <Outlet />
+          </main>
+        </div>
       </div>
+      <Modal open={Boolean(openNotif)} onClose={() => setOpenNotif(null)} title="Notification">
+        {openNotif && (
+          <div className="notif-detail">
+            <div className="notif-detail-meta">
+              <span className={`notif-sev notif-sev-${openNotif.severity}`}>{SEVERITY_LABEL[openNotif.severity] || 'Info'}</span>
+              <span>{new Date(openNotif.created_at).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+              <span className="muted">· {notificationTime(openNotif.created_at)}</span>
+            </div>
+            <h3 className="notif-detail-title">{openNotif.title}</h3>
+            <p className="notif-detail-message">{openNotif.message}</p>
+            {(openNotif.entity_type || openNotif.target_role) && (
+              <dl className="notif-detail-facts">
+                {openNotif.entity_type && (
+                  <div><dt>Related to</dt><dd>{openNotif.entity_type}{openNotif.entity_id ? ` #${openNotif.entity_id}` : ''}</dd></div>
+                )}
+                {openNotif.target_role && <div><dt>Sent to</dt><dd>{openNotif.target_role} team</dd></div>}
+              </dl>
+            )}
+            <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setOpenNotif(null)}>Close</button>
+              {openNotif.link_path && (
+                <button type="button" className="btn btn-primary" onClick={() => goToNotification(openNotif)}>
+                  {notificationActionLabel(openNotif)} <ArrowRight size={15} />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

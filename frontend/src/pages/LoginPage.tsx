@@ -1,25 +1,17 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, Lock, User } from 'lucide-react';
+import brandLogo from '../creative-enterprises-logo.svg';
+import { getDefaultRouteForUser } from '../config/rbac';
 import { useAuth } from '../context/AuthContext';
-import { ErrorBanner } from '../components/UI';
-
-const DEMO_ACCOUNTS = [
-  { username: 'owner', role: 'Owner', name: 'Sandeep Phadatare', note: 'Full access, approvals & demo date settings' },
-  { username: 'sales', role: 'Sales', name: 'Sneha Deshmukh', note: 'Customer enquiries, specs, quotes & orders' },
-  { username: 'stores', role: 'Stores', name: 'Vikram Joshi', note: 'Stock levels, issuing materials & count checks' },
-  { username: 'purchase', role: 'Purchase', name: 'Anjali Patwardhan', note: 'Shortages, supplier orders & incoming deliveries' },
-  { username: 'production', role: 'Production', name: 'Mahesh Pawar', note: 'Work orders, shop-floor steps & material used' },
-  { username: 'qc', role: 'QC', name: 'Pooja Kale', note: 'Quality inspections & repair re-checks' },
-  { username: 'dispatch', role: 'Dispatch', name: 'Rohan Shinde', note: 'Sending out quality-approved goods' },
-  { username: 'finance', role: 'Finance', name: 'Nitin Gokhale', note: 'Customer bills, payments & order costs' },
-];
+import { ErrorBanner } from '../components/ui';
 
 export function LoginPage() {
   const { login, user } = useAuth();
   const navigate = useNavigate();
-  const [username, setUsername] = useState('owner');
-  const [password, setPassword] = useState('creative123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -28,10 +20,10 @@ export function LoginPage() {
     setError('');
     setSubmitting(true);
     try {
-      await login(username.trim(), password);
-      navigate('/');
+      const signedUser = await login(username.trim(), password);
+      navigate(getDefaultRouteForUser(signedUser), { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed.');
+      setError(err instanceof Error ? err.message : 'Invalid username or password.');
     } finally {
       setSubmitting(false);
     }
@@ -41,7 +33,9 @@ export function LoginPage() {
     <div
       style={{
         minHeight: '100vh',
-        backgroundColor: '#0F2742',
+        backgroundColor: '#09192e',
+        backgroundImage:
+          'linear-gradient(155deg, #173754, #066c91 38%, #a5d8e6 70%, #eff4f7)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -52,97 +46,124 @@ export function LoginPage() {
         className="card"
         style={{
           width: '100%',
-          maxWidth: 880,
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
-          overflow: 'hidden',
+          maxWidth: 440,
+          padding: 'clamp(20px, 5vw, 32px)',
+          backgroundColor: 'rgba(255, 255, 255, 0.91)',
+          backdropFilter: 'blur(22px) saturate(165%)',
+          WebkitBackdropFilter: 'blur(22px) saturate(165%)',
+          border: '1px solid rgba(255, 255, 255, 0.85)',
+          boxShadow: '0 8px 24px rgba(16, 49, 69, 0.16)',
         }}
       >
-        <div style={{ padding: 28, borderRight: '1px solid #dbe3ee' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-            <ShieldCheck size={22} color="#1D4ED8" />
-            <span style={{ fontWeight: 700, fontSize: 18, color: '#0F172A' }}>Creative Enterprises ERP</span>
+        <div className="login-brand">
+          <img src={brandLogo} width="48" height="48" alt="" />
+          <div><strong>Creative Enterprises</strong><br />Manufacturing Excellence</div>
+        </div>
+
+        {user && (
+          <div
+            style={{
+              marginBottom: 16,
+              padding: '10px 12px',
+              borderRadius: 6,
+              backgroundColor: '#EFF6FF',
+              border: '1px solid #BFDBFE',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              fontSize: 12,
+            }}
+          >
+            <span>
+              Signed in as <strong>{user.full_name}</strong> ({user.primary_role})
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => navigate(getDefaultRouteForUser(user))}
+            >
+              Continue
+            </button>
           </div>
-          <div style={{ fontSize: 13, color: '#475569', marginBottom: 20 }}>
-            Pune Manufacturing Operations Demo · Choose your team role to sign in
-          </div>
+        )}
 
-          {user && (
-            <div className="badge badge-blue" style={{ marginBottom: 14 }}>
-              Active session: {user.username} ({user.primary_role})
-            </div>
-          )}
+        {error && <ErrorBanner message={error} />}
 
-          {error && <ErrorBanner message={error} />}
-
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div className="field">
-              <label htmlFor="login-username">Username</label>
+        <form className="login-form" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="field">
+            <label htmlFor="login-username">Username</label>
+            <div style={{ position: 'relative' }}>
+              <User
+                size={15}
+                color="#64748b"
+                style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }}
+              />
               <input
                 id="login-username"
+                autoComplete="username"
                 className="input"
+                style={{ paddingLeft: 32 }}
+                placeholder="Enter username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
                 autoFocus
               />
             </div>
+          </div>
 
-            <div className="field">
-              <label htmlFor="login-password">Password</label>
+          <div className="field">
+            <label htmlFor="login-password">Password</label>
+            <div style={{ position: 'relative' }}>
+              <Lock
+                size={15}
+                color="#64748b"
+                style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }}
+              />
               <input
                 id="login-password"
-                type="password"
+                autoComplete="current-password"
+                type={showPassword ? 'text' : 'password'}
                 className="input"
+                style={{ paddingLeft: 32, paddingRight: 40 }}
+                placeholder="Enter password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
               />
-            </div>
-
-            <button type="submit" className="btn btn-primary btn-touch" disabled={submitting}>
-              {submitting ? 'Signing in...' : 'Sign In to Workspace'}
-            </button>
-          </form>
-        </div>
-
-        <div style={{ padding: 24, backgroundColor: '#F4F7FB' }}>
-          <div style={{ fontWeight: 700, fontSize: 14, color: '#0F172A', marginBottom: 4 }}>
-            Team Role Accounts (Password: <code>creative123</code>)
-          </div>
-          <div style={{ fontSize: 12, color: '#475569', marginBottom: 12 }}>
-            Click any team member below to fill their login and test what each role can view and do.
-          </div>
-
-          <div style={{ display: 'grid', gap: 8 }}>
-            {DEMO_ACCOUNTS.map((acc) => (
               <button
-                key={acc.username}
                 type="button"
-                onClick={() => {
-                  setUsername(acc.username);
-                  setPassword('creative123');
-                }}
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-pressed={showPassword}
+                title={showPassword ? 'Hide password' : 'Show password'}
                 style={{
-                  textAlign: 'left',
-                  padding: '9px 12px',
+                  position: 'absolute',
+                  right: 4,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  width: 32,
+                  height: 32,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  border: 'none',
                   borderRadius: 6,
-                  border: username === acc.username ? '1.5px solid #1D4ED8' : '1px solid #dbe3ee',
-                  backgroundColor: username === acc.username ? '#EFF6FF' : '#ffffff',
+                  background: 'transparent',
+                  color: '#64748b',
                   cursor: 'pointer',
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <strong style={{ fontSize: 13, color: '#0F172A' }}>
-                    {acc.role} — {acc.name}
-                  </strong>
-                  <code style={{ fontSize: 12, color: '#1D4ED8' }}>{acc.username}</code>
-                </div>
-                <div style={{ fontSize: 11, color: '#475569', marginTop: 2 }}>{acc.note}</div>
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
-            ))}
+            </div>
           </div>
-        </div>
+
+          <button type="submit" className="btn btn-primary btn-touch" disabled={submitting} style={{ marginTop: 4 }}>
+            {submitting ? 'Signing in...' : 'Sign In'}
+          </button>
+        </form>
       </div>
     </div>
   );

@@ -41,16 +41,50 @@ class StoreLocation(models.Model):
 
 
 class Customer(models.Model):
+    COMPANY_TYPE_DOMESTIC = "Domestic"
+    COMPANY_TYPE_INDUSTRIAL = "Industrial"
+    COMPANY_TYPE_CHOICES = [
+        (COMPANY_TYPE_DOMESTIC, "Domestic"),
+        (COMPANY_TYPE_INDUSTRIAL, "Industrial"),
+    ]
+
     code = models.CharField(max_length=32, unique=True)
     name = models.CharField(max_length=200)
+    company_type = models.CharField(
+        max_length=24,
+        choices=COMPANY_TYPE_CHOICES,
+        default=COMPANY_TYPE_INDUSTRIAL,
+        db_index=True,
+    )
+    industry_segment = models.CharField(max_length=120, blank=True)
+    tax_name = models.CharField(max_length=200, blank=True)
     contact_person = models.CharField(max_length=120, blank=True)
     phone = models.CharField(max_length=40, blank=True)
     email = models.EmailField(blank=True)
     gstin = models.CharField(max_length=20, blank=True)
+    country = models.CharField(max_length=100, default="India")
+    state = models.CharField(max_length=100, blank=True)
     city = models.CharField(max_length=80, default="Pune")
+    pincode = models.CharField(max_length=20, blank=True)
     address = models.TextField(blank=True)
+    billing_address = models.TextField(blank=True)
+    shipping_address = models.TextField(blank=True)
+    website = models.CharField(max_length=200, blank=True)
+    credit_limit_inr = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[MinValueValidator(Decimal("0.00"))],
+    )
+    assigned_to = models.ForeignKey(
+        "auth.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="assigned_customers",
+    )
     is_active = models.BooleanField(default=True)
-    is_demo = models.BooleanField(default=True, db_index=True)
+    is_demo = models.BooleanField(default=False, db_index=True)
 
     class Meta:
         ordering = ["name"]
@@ -121,6 +155,18 @@ class Product(models.Model):
 
     def __str__(self) -> str:
         return f"{self.code} - {self.name}"
+
+
+class ProductImage(models.Model):
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="images")
+    image = models.FileField(upload_to="products/")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.product.code} image {self.id}"
 
 
 class Item(models.Model):

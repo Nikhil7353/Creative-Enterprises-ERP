@@ -3,22 +3,26 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { Layout } from './components/Layout';
-import { LoadingState } from './components/UI';
+import { RequireRole } from './components/RequireRole';
+import { LoadingState } from './components/ui';
+import { getDefaultRouteForUser } from './config/rbac';
 import { LoginPage } from './pages/LoginPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { ProjectsPage } from './pages/ProjectsPage';
-import { ProjectDetailPage } from './pages/ProjectDetailPage';
-import { OrdersPage } from './pages/OrdersPage';
-import { OrderDetailPage } from './pages/OrderDetailPage';
-import { StoresPage } from './pages/StoresPage';
-import { PurchasingPage } from './pages/PurchasingPage';
-import { ProductionPage } from './pages/ProductionPage';
-import { TabletWorkOrderPage } from './pages/TabletWorkOrderPage';
-import { QualityPage } from './pages/QualityPage';
-import { DispatchPage } from './pages/DispatchPage';
-import { FinancePage } from './pages/FinancePage';
-import { MastersPage } from './pages/MastersPage';
-import { ActivityPage } from './pages/ActivityPage';
+import { RoleComingSoonPage } from './pages/RoleComingSoonPage';
+import { SalesDashboardPage } from './modules/sales/SalesDashboardPage';
+import { SalesLeadsPage } from './modules/sales/SalesLeadsPage';
+import { SalesContactsPage } from './modules/sales/SalesContactsPage';
+import { SalesCompaniesPage } from './modules/sales/SalesCompaniesPage';
+import { SalesFollowupsPage } from './modules/sales/SalesFollowupsPage';
+import { SalesProductsPage } from './modules/sales/SalesProductsPage';
+import { SalesLogsPage } from './modules/sales/SalesLogsPage';
+import { SalesPaymentsPage } from './modules/sales/SalesPaymentsPage';
+import { SalesTasksPage } from './modules/sales/SalesTasksPage';
+import { SalesQuotationsPage } from './modules/sales/SalesQuotationsPage';
+import { AdminOverviewPage } from './modules/admin/AdminOverviewPage';
+import { AdminApprovalsPage } from './modules/admin/AdminApprovalsPage';
+import { AdminUsersPage } from './modules/admin/AdminUsersPage';
+import { AdminIndiaMartPage } from './modules/admin/AdminIndiaMartPage';
+import { DepartmentComingSoonPage } from './modules/admin/DepartmentComingSoonPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -33,6 +37,11 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     return <Navigate to="/login" replace />;
   }
   return <>{children}</>;
+}
+
+function RoleHomeRedirect() {
+  const { user } = useAuth();
+  return <Navigate to={getDefaultRouteForUser(user)} replace />;
 }
 
 export default function App() {
@@ -50,21 +59,133 @@ export default function App() {
                 </ProtectedRoute>
               }
             >
-              <Route index element={<DashboardPage />} />
-              <Route path="projects" element={<ProjectsPage />} />
-              <Route path="projects/:id" element={<ProjectDetailPage />} />
-              <Route path="orders" element={<OrdersPage />} />
-              <Route path="orders/:id" element={<OrderDetailPage />} />
-              <Route path="stores" element={<StoresPage />} />
-              <Route path="purchasing" element={<PurchasingPage />} />
-              <Route path="production" element={<ProductionPage />} />
-              <Route path="production/tablet" element={<TabletWorkOrderPage />} />
-              <Route path="production/tablet/:woId" element={<TabletWorkOrderPage />} />
-              <Route path="quality" element={<QualityPage />} />
-              <Route path="dispatch" element={<DispatchPage />} />
-              <Route path="finance" element={<FinancePage />} />
-              <Route path="masters" element={<MastersPage />} />
-              <Route path="activity" element={<ActivityPage />} />
+              <Route index element={<RoleHomeRedirect />} />
+              <Route path="workspace" element={<RoleComingSoonPage />} />
+
+              {/* Admin (Owner only) */}
+              <Route path="admin" element={<Navigate to="/admin/overview" replace />} />
+              <Route
+                path="admin/overview"
+                element={
+                  <RequireRole roles={['Owner']}>
+                    <AdminOverviewPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="admin/approvals"
+                element={
+                  <RequireRole roles={['Owner']}>
+                    <AdminApprovalsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="admin/indiamart"
+                element={
+                  <RequireRole roles={['Owner']}>
+                    <AdminIndiaMartPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="admin/users"
+                element={
+                  <RequireRole roles={['Owner']}>
+                    <AdminUsersPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="modules/:dept"
+                element={
+                  <RequireRole roles={['Owner']}>
+                    <DepartmentComingSoonPage />
+                  </RequireRole>
+                }
+              />
+
+              {/* Salesman CRM Module (RBAC: Sales + Owner) */}
+              <Route
+                path="sales/dashboard"
+                element={
+                  <RequireRole roles={['Sales', 'Owner']}>
+                    <SalesDashboardPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="sales/leads"
+                element={
+                  <RequireRole roles={['Sales', 'Owner']}>
+                    <SalesLeadsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="sales/contacts"
+                element={
+                  <RequireRole roles={['Sales', 'Owner']}>
+                    <SalesContactsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="sales/companies"
+                element={
+                  <RequireRole roles={['Sales', 'Owner']}>
+                    <SalesCompaniesPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="sales/followups"
+                element={
+                  <RequireRole roles={['Sales', 'Owner']}>
+                    <SalesFollowupsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="sales/tasks"
+                element={
+                  <RequireRole roles={['Sales', 'Owner']}>
+                    <SalesTasksPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="sales/products"
+                element={
+                  <RequireRole roles={['Sales', 'Owner']}>
+                    <SalesProductsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="sales/logs"
+                element={
+                  <RequireRole roles={['Sales', 'Owner']}>
+                    <SalesLogsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="sales/payments"
+                element={
+                  <RequireRole roles={['Sales', 'Owner']}>
+                    <SalesPaymentsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="sales/quotations"
+                element={
+                  <RequireRole roles={['Sales', 'Owner']}>
+                    <SalesQuotationsPage />
+                  </RequireRole>
+                }
+              />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

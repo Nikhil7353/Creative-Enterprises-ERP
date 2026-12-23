@@ -5,12 +5,16 @@ from .models import BOM, BOMLine, BOMOperation, Quotation, SalesOrder
 
 
 class QuotationSerializer(serializers.ModelSerializer):
+    created_by_name = serializers.SerializerMethodField()
+    lead_code = serializers.CharField(source="lead.lead_code", read_only=True, default="")
     project_code = serializers.CharField(source="project.project_code", read_only=True)
     customer_name = serializers.CharField(source="customer.name", read_only=True)
     unit_code = serializers.CharField(source="unit.code", read_only=True)
     product_name = serializers.CharField(source="product.name", default="", read_only=True)
     total_estimated_cost_inr = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     converted_order_id = serializers.SerializerMethodField()
+    approved_by_name = serializers.SerializerMethodField()
+    rejected_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Quotation
@@ -18,6 +22,8 @@ class QuotationSerializer(serializers.ModelSerializer):
             "id",
             "quote_number",
             "version",
+            "lead",
+            "lead_code",
             "project",
             "project_code",
             "requirement",
@@ -42,15 +48,44 @@ class QuotationSerializer(serializers.ModelSerializer):
             "status",
             "notes",
             "approved_by",
+            "approved_by_name",
             "approved_at",
+            "submitted_at",
+            "rejection_reason",
+            "rejected_by",
+            "rejected_by_name",
+            "rejected_at",
             "converted_order_id",
             "created_at",
+            "created_by",
+            "created_by_name",
         ]
-        read_only_fields = ["quote_number", "version", "status", "approved_by", "approved_at"]
+        read_only_fields = [
+            "quote_number",
+            "version",
+            "status",
+            "approved_by",
+            "approved_at",
+            "submitted_at",
+            "rejection_reason",
+            "rejected_by",
+            "rejected_at",
+        ]
 
     def get_converted_order_id(self, obj):
         order = getattr(obj, "converted_order", None)
         return order.id if order else None
+
+    def get_created_by_name(self, obj):
+        if not obj.created_by:
+            return ""
+        return obj.created_by.get_full_name() or obj.created_by.username
+
+    def get_approved_by_name(self, obj):
+        return (obj.approved_by.get_full_name() or obj.approved_by.username) if obj.approved_by else ""
+
+    def get_rejected_by_name(self, obj):
+        return (obj.rejected_by.get_full_name() or obj.rejected_by.username) if obj.rejected_by else ""
 
 
 class BOMLineSerializer(serializers.ModelSerializer):

@@ -32,151 +32,502 @@ export interface NotificationItem {
   created_at: string;
 }
 
-export interface DashboardException {
-  id: string;
-  category: string;
-  category_label: string;
-  title: string;
-  reference: string;
-  severity: 'info' | 'warning' | 'alert';
-  timing_badge: string;
-  status_labels: string[];
-  due_date: string | null;
-  due_label: string;
-  blocker_text: string;
-  priority_rank: number;
-  owner: string;
-  last_update: string;
-  next_action: string;
-  link_path: string;
-}
+export type CompanyType = 'Domestic' | 'Industrial';
 
-export interface DashboardData {
-  effective_today: string;
-  kpis: {
-    active_projects: number;
-    material_to_issue_alerts: number;
-    purchase_shortages: number;
-    pending_qc_qty: string;
-    pending_rework_qty?: string;
-    open_exceptions: number;
-    open_receivables_inr: string;
-  };
-  counts_by_category: Record<string, number>;
-  exceptions: DashboardException[];
-}
-
-export interface ProjectSummary {
+export interface CompanyItem {
   id: number;
-  project_code: string;
-  customer: number;
-  customer_name: string;
-  title: string;
-  description: string;
-  received_date: string;
-  owner: number;
-  owner_name: string;
-  committed_delivery_date: string | null;
-  delivery_timing_state: string;
-  delivery_delta_days: number | null;
-  status: string;
-  latest_update: string;
-  next_action: string;
-  progress: {
-    completed_count: number;
-    total_count: number;
-    completed_weight: string;
-    total_weight: string;
-    progress_pct: number;
-  };
-  nearest_deadline: {
-    kind: string;
-    id: number;
-    title: string;
-    due_date: string;
-    timing_state: string;
-    delta_days: number | null;
-    is_blocked: boolean;
-    owner_name: string;
-  } | null;
+  code: string;
+  name: string;
+  company_type: CompanyType;
+  industry_segment: string;
+  tax_name: string;
+  contact_person: string;
+  phone: string;
+  email: string;
+  gstin: string;
+  country: string;
+  state: string;
+  city: string;
+  pincode: string;
+  address: string;
+  billing_address: string;
+  shipping_address: string;
+  website: string;
+  credit_limit_inr: string;
+  assigned_to: number | null;
+  assigned_to_name: string;
+  is_active: boolean;
+  contacts_count: number;
+  leads_count: number;
+  orders_count: number;
+  total_billed_inr: string;
+  total_paid_inr: string;
+}
+
+export interface SalesContactItem {
+  id: number;
+  company: number | null;
+  company_name: string;
+  company_name_text: string;
+  company_code: string;
+  company_type: CompanyType;
+  first_name: string;
+  last_name: string;
+  full_name: string;
+  designation: string;
+  department: string;
+  phone: string;
+  whatsapp: string;
+  email: string;
+  date_of_birth: string | null;
+  anniversary_date: string | null;
+  country: string;
+  state: string;
+  city: string;
+  pincode: string;
+  address: string;
+  linkedin_url: string;
+  twitter_url: string;
+  youtube_url: string;
+  facebook_url: string;
+  instagram_url: string;
+  tags: string[];
+  alternate_phone_1: string;
+  alternate_phone_2: string;
+  is_primary: boolean;
+  notes: string;
+  created_by: number | null;
+  created_by_name: string;
+  leads_count: number;
+  created_at: string;
   updated_at: string;
 }
 
-export interface RequirementItem {
+export type LeadStage =
+  | 'New'
+  | 'Contacted'
+  | 'Qualified'
+  | 'Proposal Sent'
+  | 'Negotiation'
+  | 'Won'
+  | 'Lost';
+
+export interface LeadItem {
   id: number;
-  project: number;
-  req_code: string;
-  product: number | null;
-  product_name: string;
+  lead_code: string;
   title: string;
-  scope: string;
+  pipeline: string;
+  company: number | null;
+  company_name: string;
+  company_display_name: string;
+  company_type: CompanyType;
+  contact: number | null;
+  contact_name: string;
+  contact_display_name: string;
+  contact_phone: string;
+  contact_email: string;
+  additional_contacts: number[];
+  additional_contact_names: string[];
+  product: number | null;
+  product_code: string;
+  product_name: string;
   quantity: string;
-  unit: number;
-  unit_code: string;
-  dimensions: string;
-  load_capacity: string;
-  finish: string;
-  material: string;
-  wheel_details: string;
-  site_details: string;
-  drawing_reference: string;
-  drawing_file: string | null;
-  priority: string;
-  assignee: number | null;
-  assignee_name: string;
-  reviewer: number | null;
-  reviewer_name: string;
-  acceptance_criteria: string;
-  due_date: string | null;
-  status: string;
-  signed_off_baseline: Record<string, unknown>;
-  baseline_version: number;
-  approved_by_name: string;
-  approved_at: string | null;
-  timing_state: string;
-  delta_days: number | null;
-  revisions: Array<{
-    id: number;
-    revision_number: number;
-    summary: string;
-    cost_impact_inr: string;
-    schedule_impact_days: number;
-    status: string;
-    requested_by_name: string;
-    approved_by_name: string;
-    created_at: string;
-  }>;
+  product_lines: LeadProductItem[];
+  estimated_value_inr: string;
+  source: string;
+  stage: LeadStage;
+  priority: 'Low' | 'Medium' | 'High' | 'Urgent';
+  next_followup_date: string | null;
+  expected_close_date: string | null;
+  actual_close_date: string | null;
+  document: string | null;
+  assigned_to: number | null;
+  assigned_to_name: string;
+  notes: string;
+  tags: string[];
+  lost_reason: string;
+  followups_count: number;
+  pending_followups_count: number;
+  indiamart?: LeadIndiaMart | null;
+  created_at: string;
+  updated_at: string;
 }
 
-export interface MilestoneItem {
+export interface LeadProductItem {
   id: number;
-  project: number;
-  title: string;
-  description: string;
-  owner: number;
-  owner_name: string;
-  weight: string;
+  product: number | null;
+  product_code: string;
+  product_name: string;
+  quantity: string;
+}
+
+export interface FollowUpItem {
+  id: number;
+  lead: number | null;
+  lead_code: string;
+  lead_title: string;
+  company: number | null;
+  company_name: string;
+  company_type: CompanyType | '';
+  contact: number | null;
+  contact_name: string;
+  contact_phone: string;
+  followup_type: 'Call' | 'Email' | 'WhatsApp' | 'Site Visit' | 'Demo / Meeting' | 'Quotation Followup';
+  subject: string;
   due_date: string;
-  status: string;
-  is_blocked: boolean;
-  blocker_reason: string;
-  next_action: string;
-  depends_on: number[];
-  depends_on_titles: string[];
-  sort_order: number;
+  due_time: string;
+  status: 'Pending' | 'Completed' | 'Rescheduled' | 'Cancelled';
+  outcome: string;
+  completed_at: string | null;
+  assigned_to: number | null;
+  assigned_to_name: string;
   timing_state: string;
   delta_days: number | null;
-  at_risk: boolean;
-  at_risk_reasons: string[];
+  created_at: string;
+  updated_at: string;
 }
+
+export interface ProductImageItem {
+  id: number;
+  image: string;
+  created_at: string;
+}
+
+export interface ProductItem {
+  id: number;
+  code: string;
+  name: string;
+  category: string;
+  unit: number;
+  unit_code: string;
+  default_dimensions: string;
+  default_load_capacity: string;
+  default_finish: string;
+  default_wheel_details: string;
+  base_selling_price_inr: string;
+  description: string;
+  images: ProductImageItem[];
+  is_active: boolean;
+}
+
+export interface UnitItem {
+  id: number;
+  code: string;
+  name: string;
+  decimal_places: number;
+}
+
+export interface AuditLogItem {
+  id: number;
+  actor_username: string;
+  actor_role: string;
+  timestamp: string;
+  module: string;
+  entity_type: string;
+  entity_id: string;
+  entity_label: string;
+  action: string;
+  previous_state: string;
+  new_state: string;
+  reason: string;
+  details_json: Record<string, unknown>;
+}
+
+export interface SalesPaymentCollectionItem {
+  id: number;
+  collection_number: string;
+  customer: number;
+  customer_name: string;
+  customer_type: CompanyType;
+  lead: number | null;
+  lead_code: string;
+  sales_order: number | null;
+  order_number: string;
+  invoice: number | null;
+  invoice_number: string;
+  payment_type: 'Booking Advance' | 'Invoice Payment' | 'Milestone Payment';
+  amount_inr: string;
+  payment_date: string;
+  method: 'NEFT' | 'RTGS' | 'UPI' | 'Cheque' | 'Cash';
+  reference_no: string;
+  status: 'Collected' | 'Pending Verification' | 'Verified';
+  notes: string;
+  recorded_by: number | null;
+  recorded_by_name: string;
+  created_at: string;
+}
+
+export interface InvoiceItem {
+  id: number;
+  invoice_number: string;
+  sales_order: number;
+  order_number: string;
+  project: number;
+  project_code: string;
+  customer_name: string;
+  unit_code: string;
+  billed_qty: string;
+  subtotal_inr: string;
+  gst_rate_pct: string;
+  gst_amount_inr: string;
+  total_amount_inr: string;
+  paid_amount_inr: string;
+  open_balance_inr: string;
+  status: string;
+  issued_date: string;
+  due_date: string | null;
+  notes: string;
+}
+
+export interface FinancePaymentItem {
+  id: number;
+  invoice: number;
+  invoice_number: string;
+  amount_inr: string;
+  payment_date: string;
+  method: string;
+  reference_no: string;
+  notes: string;
+  recorded_by_name: string;
+  created_at: string;
+}
+
+export interface SalesPaymentsOverview {
+  kpis: {
+    total_invoiced_inr: string;
+    total_invoice_paid_inr: string;
+    open_receivables_inr: string;
+    sales_collections_inr: string;
+    invoices_count: number;
+    collections_count: number;
+  };
+  invoices: InvoiceItem[];
+  finance_payments: FinancePaymentItem[];
+  collections: SalesPaymentCollectionItem[];
+}
+
+export interface DashboardSummaryBucket {
+  count: number;
+  value_inr: string;
+  pct: number;
+}
+
+export interface DailyTimelinePoint {
+  date: string;
+  label: string;
+  lead_count: number;
+  lead_amount: number;
+  won_count: number;
+  won_amount: number;
+}
+
+export interface SourceWisePoint {
+  source: string;
+  label: string;
+  lead_count: number;
+  lead_amount: number;
+  won_count: number;
+  won_amount: number;
+}
+
+export interface SalespersonPerformancePoint {
+  user_id: number;
+  name: string;
+  total_leads: number;
+  won_count: number;
+  won_amount: number;
+  open_amount: number;
+  amount_share_pct: number;
+  won_count_share_pct: number;
+}
+
+export interface SalesDashboardData {
+  effective_today: string;
+  filters?: {
+    date_range: string;
+    date_from: string | null;
+    date_to: string | null;
+    source: string;
+    company_type: string;
+    assigned_to: string;
+    company: string;
+    stage: string;
+  };
+  filter_options?: {
+    sources: string[];
+    stages: string[];
+    salespeople: Array<{ id: number; name: string }>;
+    companies: Array<{ id: number; name: string; company_type: CompanyType }>;
+  };
+  summary_strip?: {
+    total: DashboardSummaryBucket;
+    open: DashboardSummaryBucket;
+    lost: DashboardSummaryBucket;
+    won: DashboardSummaryBucket;
+  };
+  series?: {
+    daily_timeline: DailyTimelinePoint[];
+    source_wise: SourceWisePoint[];
+    salesperson_performance: SalespersonPerformancePoint[];
+  };
+  reports?: {
+    followup_by_person: Array<{
+      user_id: number;
+      name: string;
+      total: number;
+      open: number;
+      completed: number;
+      today: number;
+      overdue: number;
+      upcoming: number;
+    }>;
+    activity_by_person: Array<{
+      user_id: number;
+      name: string;
+      total_actions: number;
+      lead_updates: number;
+      followups_done: number;
+      field_notes: number;
+      payments_logged: number;
+    }>;
+    open_leads_aging: Array<{
+      bucket: string;
+      count: number;
+      value_inr: string;
+    }>;
+    lost_reasons: Array<{
+      reason: string;
+      count: number;
+      value_inr: string;
+    }>;
+    product_wise: Array<{
+      product_id: number;
+      code: string;
+      name: string;
+      category: string;
+      total: number;
+      open: number;
+      won: number;
+      lost: number;
+      won_value_inr: string;
+      pipeline_value_inr: string;
+    }>;
+    city_wise: Array<{
+      city: string;
+      total: number;
+      open: number;
+      won: number;
+      lost: number;
+      won_value_inr: string;
+      pipeline_value_inr: string;
+    }>;
+    segment_wise: Array<{
+      segment: string;
+      total: number;
+      open: number;
+      won: number;
+      lost: number;
+      won_value_inr: string;
+      pipeline_value_inr: string;
+    }>;
+  };
+  kpis: {
+    total_leads: number;
+    open_leads: number;
+    won_leads: number;
+    pipeline_value_inr: string;
+    won_value_inr: string;
+    total_companies: number;
+    domestic_companies: number;
+    industrial_companies: number;
+    total_contacts: number;
+    pending_followups: number;
+    overdue_followups: number;
+    due_today_followups: number;
+    active_products: number;
+    sales_collections_inr: string;
+    open_receivables_inr: string;
+    my_logs_count: number;
+    open_tasks?: number;
+  };
+  stage_breakdown: Array<{
+    stage: LeadStage;
+    label: string;
+    count: number;
+    value_inr: string;
+  }>;
+  source_breakdown?: Array<{
+    source: string;
+    label: string;
+    count: number;
+    value_inr: string;
+  }>;
+  upcoming_followups: FollowUpItem[];
+  hot_leads: LeadItem[];
+  recent_logs: AuditLogItem[];
+}
+
+export type TaskStatus = 'Backlog' | 'To Do' | 'In Progress' | 'In Review' | 'Done';
+export type TaskType = 'Task' | 'Campaign' | 'Proposal' | 'Site Visit' | 'Client Issue' | 'Follow-up';
+export type TaskPriority = 'Low' | 'Medium' | 'High' | 'Critical';
+
+export interface TaskChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface SalesTaskCommentItem {
+  id: number;
+  task: number;
+  author: number | null;
+  author_name: string;
+  body: string;
+  created_at: string;
+}
+
+export interface SalesTaskItem {
+  id: number;
+  task_key: string;
+  title: string;
+  description: string;
+  task_type: TaskType;
+  status: TaskStatus;
+  priority: TaskPriority;
+  labels: string;
+  story_points: number;
+  due_date: string | null;
+  lead: number | null;
+  lead_code: string;
+  lead_title: string;
+  company: number | null;
+  company_name: string;
+  company_type: CompanyType | '';
+  assignee: number | null;
+  assignee_name: string;
+  reporter: number | null;
+  reporter_name: string;
+  checklist: TaskChecklistItem[];
+  comments: SalesTaskCommentItem[];
+  timing_state: string;
+  delta_days: number | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// ---- Quotations & Owner approvals ----
+
+export type QuoteStatus = 'Draft' | 'Submitted' | 'Approved' | 'Accepted' | 'Superseded' | 'Rejected';
 
 export interface QuotationItem {
   id: number;
   quote_number: string;
   version: number;
+  lead: number | null;
+  lead_code: string;
   project: number;
   project_code: string;
-  requirement: number | null;
   customer: number;
   customer_name: string;
   product: number | null;
@@ -195,106 +546,195 @@ export interface QuotationItem {
   total_estimated_cost_inr: string;
   selling_price_inr: string;
   promised_delivery_date: string | null;
-  status: string;
+  status: QuoteStatus;
   notes: string;
+  approved_by: number | null;
+  approved_by_name: string;
+  approved_at: string | null;
+  submitted_at: string | null;
+  rejection_reason: string;
+  rejected_by: number | null;
+  rejected_by_name: string;
+  rejected_at: string | null;
   converted_order_id: number | null;
   created_at: string;
+  created_by: number | null;
+  created_by_name: string;
 }
 
-export interface MaterialPlanRow {
-  item_id: number;
-  item_code: string;
-  item_name: string;
-  unit_id: number;
-  unit_code: string;
-  operation_step: string;
-  qty_per_unit: string;
-  required_qty: string;
-  reserved_qty: string;
-  reserved_other_orders: string;
-  issued_qty: string;
-  consumed_qty: string;
-  scrapped_qty: string;
-  shop_floor_qty: string;
-  remaining_demand_qty: string;
-  floor_issue_requirement: string;
-  available_qty: string;
-  unreserved_stores_qty: string;
-  stores_on_hand: string;
-  short_qty: string;
-}
-
-export interface WorkOrderData {
+export interface PendingApproval {
+  kind: 'quotation';
   id: number;
-  wo_number: string;
-  sales_order: number;
-  order_number: string;
-  project: number;
-  project_code: string;
-  customer_name: string;
-  product_title: string;
-  unit_code: string;
-  bom: number;
-  bom_label: string;
-  planned_qty: string;
-  completed_qty: string;
-  status: string;
-  hold_reason: string;
-  notes: string;
-  operations: Array<{
-    id: number;
-    work_order: number;
-    sequence: number;
-    name: string;
-    assignee: number | null;
-    assignee_name: string;
-    status: string;
-    planned_qty: string;
-    completed_qty: string;
-    labor_hours: string;
-    labor_cost_rate_inr: string;
-    is_outside_processing: boolean;
-    outside_processing_cost_inr: string;
-    hold_reason: string;
-  }>;
-  floor_balances: Array<{
-    item_id: number;
-    item_code: string;
-    item_name: string;
-    unit_id: number;
-    unit_code: string;
-    default_location_id: number;
-    required_qty: string;
-    issued_qty: string;
-    consumed_qty: string;
-    scrapped_qty: string;
-    returned_qty: string;
-    shop_floor_qty: string;
-    remaining_demand_qty: string;
-    floor_issue_requirement: string;
-    stores_on_hand: string;
-    available_in_stores: string;
-    purchase_shortage: string;
-  }>;
+  reference: string;
+  title: string;
+  counterparty: string;
+  amount_inr: string;
+  requested_by: string;
+  requested_at: string;
+  waiting_hours: number;
+  quotation: QuotationItem;
 }
 
-export interface MaterialAlertItem {
+export interface ApprovalDecision {
+  kind: 'quotation';
   id: number;
-  alert_type: 'STORES_ISSUE' | 'PURCHASE_SHORTAGE' | 'MIN_STOCK';
-  alert_label: string;
-  item: number;
-  item_code: string;
-  item_name: string;
-  unit_code: string;
-  sales_order: number | null;
-  order_number: string;
-  work_order: number | null;
-  wo_number: string;
-  quantity_needed: string;
-  owner_role: string;
+  reference: string;
+  title: string;
+  counterparty: string;
+  amount_inr: string;
+  decision: 'Approved' | 'Sent back';
+  decided_by: string;
+  decided_at: string;
+  note: string;
+}
+
+export interface ApprovalsResponse {
+  counts: { quotations: number; total: number };
+  pending: PendingApproval[];
+  recent: ApprovalDecision[];
+}
+
+export interface StaffUser {
+  id: number;
+  username: string;
+  first_name: string;
+  last_name: string;
+  full_name: string;
+  email: string;
+  roles: RoleName[];
+  primary_role: RoleName | string;
+  is_active: boolean;
+  last_login: string | null;
+  date_joined: string;
+}
+
+export interface RoleInfo {
+  name: RoleName;
+  description: string;
+  active_users: number;
+}
+
+export interface OwnerException {
+  id: string;
+  category: string;
+  category_label: string;
+  title: string;
+  reference: string;
+  severity: string;
+  timing_badge: string;
+  status_labels: string[];
+  due_date: string | null;
+  due_label: string;
+  blocker_text: string;
+  priority_rank: number;
+  owner: string;
+  last_update: string;
   next_action: string;
-  status: string;
-  preferred_vendor_id: number | null;
-  preferred_vendor_name: string;
-  updated_at: string;
+}
+
+export interface OwnerDashboardData {
+  effective_today: string;
+  kpis: {
+    active_projects: number;
+    material_to_issue_alerts: number;
+    purchase_shortages: number;
+    pending_qc_qty: string;
+    pending_rework_qty: string;
+    open_exceptions: number;
+    open_receivables_inr: string;
+  };
+  counts_by_category: Record<string, number>;
+  exceptions: OwnerException[];
+}
+
+export interface LeadIndiaMart {
+  query_id: string;
+  query_type: string;
+  received_at: string;
+  due_at: string;
+  contacted: boolean;
+  product_name: string;
+  message: string;
+  sender_city: string;
+  sender_state: string;
+  enquiry_count: number;
+  is_test: boolean;
+}
+
+export interface IndiaMartSettingsData {
+  is_enabled: boolean;
+  test_mode: boolean;
+  has_key: boolean;
+  key_hint: string;
+  sync_interval_minutes: number;
+  alert_after_hours: number;
+  assignment_pool: number[];
+  pool_options: Array<{ id: number; name: string; username: string }>;
+  next_assignee_name: string;
+  last_synced_at: string | null;
+  last_sync_ok: boolean;
+  last_sync_message: string;
+  next_sync_at: string | null;
+  test_enquiries: number;
+}
+
+export type IndiaMartStatus = 'waiting' | 'overdue' | 'contacted';
+
+export interface IndiaMartEnquiryRow {
+  id: number;
+  query_id: string;
+  query_type: string;
+  query_type_label: string;
+  query_time: string | null;
+  received_at: string;
+  due_at: string;
+  sender_name: string;
+  sender_mobile: string;
+  sender_email: string;
+  sender_company: string;
+  sender_city: string;
+  sender_state: string;
+  product_name: string;
+  message: string;
+  receiver_mobile: string;
+  lead_id: number | null;
+  lead_code: string;
+  lead_stage: string;
+  assigned_to: number | null;
+  assigned_to_name: string;
+  reason: string;
+  reason_label: string;
+  status: IndiaMartStatus;
+  first_contacted_at: string | null;
+  response_minutes: number | null;
+  is_test: boolean;
+}
+
+export interface IndiaMartSummary {
+  today: number;
+  this_month: number;
+  waiting: number;
+  overdue: number;
+  contacted_this_month: number;
+  avg_response_minutes: number | null;
+  alert_after_hours: number;
+  by_person: Array<{
+    id: number | null;
+    name: string;
+    assigned: number;
+    contacted: number;
+    overdue: number;
+    avg_response_minutes: number | null;
+  }>;
+}
+
+export interface IndiaMartSyncResult {
+  fetched: number;
+  created: number;
+  joined: number;
+  skipped: number;
+  unassigned: number;
+  ok: boolean;
+  message: string;
+  settings: IndiaMartSettingsData;
 }

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sales Leads — Row Design Mockups</title>
+    <style>
+      :root { font-family: Inter, "Segoe UI", system-ui, sans-serif; color: #172338; background: #f3f6fa; font-synthesis: none; }
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 28px; }
+      main { max-width: 1540px; margin: 0 auto; }
+      h1 { margin: 0; font-size: 25px; letter-spacing: -0.035em; }
+      .intro { margin: 7px 0 24px; color: #526176; font-size: 14px; }
+      section { margin: 0 0 34px; }
+      .section-head { display: flex; align-items: baseline; gap: 12px; margin: 0 0 10px; }
+      h2 { margin: 0; font-size: 16px; letter-spacing: -0.02em; }
+      .section-head p { margin: 0; color: #59677a; font-size: 12px; }
+      .table-shell { overflow-x: auto; border: 1px solid #dce3ec; border-radius: 10px; background: #fff; box-shadow: 0 3px 12px rgba(20, 38, 63, 0.045); }
+      table { width: 100%; min-width: 1160px; table-layout: fixed; border-collapse: collapse; }
+      th { padding: 11px 12px; background: #f7f9fc; border-bottom: 1px solid #dce3ec; color: #55647a; font-size: 11px; font-weight: 650; letter-spacing: 0.025em; text-align: left; white-space: nowrap; }
+      td { padding: 12px; border-bottom: 1px solid #edf0f4; vertical-align: middle; font-size: 13px; }
+      tbody tr:last-child td { border-bottom: 0; }
+      .lead-code { display: block; color: #627087; font-size: 11px; font-weight: 650; letter-spacing: 0.015em; }
+      .lead-title { display: block; margin-top: 3px; color: #172338; font-size: 13px; font-weight: 650; line-height: 1.35; }
+      .meta { display: block; margin-top: 4px; color: #58677c; font-size: 11px; line-height: 1.35; }
+      .company { color: #202e43; font-size: 12.5px; font-weight: 600; line-height: 1.35; }
+      .contact-name { color: #202e43; font-size: 12.5px; font-weight: 550; }
+      .product-name { color: #26354a; font-size: 12.5px; font-weight: 520; line-height: 1.35; }
+      .qty { margin-top: 3px; color: #58677c; font-size: 11px; }
+      .amount { color: #172338; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .segment { display: inline-flex; align-items: center; margin-top: 5px; padding: 3px 8px; border-radius: 999px; background: #f1f5f9; color: #42526a; font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+      .stage-priority { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+      .stage { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 999px; background: #eff4fb; color: #34445c; font-size: 11px; font-weight: 650; white-space: nowrap; }
+      .stage::before, .priority::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #64748b; }
+      .stage.won { background: #eaf5ee; color: #286343; }
+      .stage.won::before { background: #3e8b60; }
+      .stage.new { background: #edf3fb; color: #355a86; }
+      .stage.new::before { background: #5b86bb; }
+      .stage.progress { background: #f7f1e7; color: #795727; }
+      .stage.progress::before { background: #b98234; }
+      .priority { display: inline-flex; align-items: center; gap: 5px; color: #59677a; font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+      .priority.high::before { background: #a9632e; }
+      .priority.urgent::before { background: #a74842; }
+      .priority.medium::before { background: #657f9d; }
+      .actions { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+      .action { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 31px; height: 30px; padding: 0 8px; border: 1px solid #dbe2ea; border-radius: 7px; background: #fff; color: #46566d; font: inherit; font-size: 11px; font-weight: 600; }
+      .action svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .option-a td { padding-top: 14px; padding-bottom: 14px; }
+      .option-a .lead-title { font-size: 14px; }
+      .option-b th { background: #f4f7fb; }
+      .option-b td { padding-top: 15px; padding-bottom: 15px; }
+      .option-b tbody tr:nth-child(even) { background: #fbfcfe; }
+      .option-b .lead-title, .option-b .company { font-size: 13px; }
+      .option-b .segment { margin-top: 4px; padding: 0; background: transparent; color: #52647a; font-size: 10.5px; }
+      .option-b .segment::before { content: ""; width: 5px; height: 5px; margin-right: 5px; border-radius: 50%; background: #6d8fb5; }
+      .option-b .contact-cell { display: flex; align-items: center; gap: 8px; }
+      .option-b .avatar { display: inline-flex; width: 27px; height: 27px; flex: 0 0 27px; align-items: center; justify-content: center; border-radius: 50%; background: #edf2f8; color: #435873; font-size: 10px; font-weight: 700; }
+      .option-b .contact-info { min-width: 0; }
+      .option-b .stage-priority { display: grid; justify-items: start; gap: 4px; }
+      .option-b .stage { padding: 3px 7px; font-size: 10.5px; }
+      .option-b .priority { padding-left: 2px; }
+      .option-c th { background: #fff; border-bottom-color: #cdd7e3; color: #42536a; }
+      .option-c .lead-code { display: inline; margin-right: 7px; color: #52657e; }
+      .option-c .lead-title { display: inline; font-size: 13.5px; }
+      .option-c .meta { margin-top: 5px; }
+      .option-c .segment { padding: 0; background: transparent; color: #58677c; font-size: 10.5px; }
+      .option-c .stage-priority { display: grid; justify-items: start; gap: 5px; }
+      .option-c .stage { padding: 0; border-radius: 0; background: transparent; color: #26364c; font-size: 12px; }
+      .option-c .stage::before { width: 7px; height: 7px; }
+      .option-c .priority { color: #59677a; font-size: 10px; }
+      .option-c .priority::before { width: 5px; height: 5px; }
+      .option-c .actions .action { border-color: transparent; background: #f4f6f9; }
+      @media (max-width: 700px) { body { padding: 18px 12px; } .section-head { display: block; } .section-head p { margin-top: 4px; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Sales Leads — Row Design Mockups</h1>
+      <p class="intro">Illustrative records · three ways to improve scanability without changing the lead workflow.</p>
+      <div id="mockups"></div>
+    </main>
+    <script>
+      const records = [
+        ["LD-2026-006", "10 Hydraulic Hand Pallet Trucks — Phase 1", "Repeat client", "Sahyadri Logistics & Warehousing Pvt. Ltd.", "Industrial", "Neha K.", "Purchasing lead", "2.5 Ton Hydraulic Hand Pallet Truck", "10", "₹2,15,000", "Won", "High"],
+        ["LD-2026-005", "6 Custom Modular Kitchen Utility Racks", "IndiaMART", "Aundh Home Decor & Modular Kitchens", "Domestic", "Shilpa G.", "Homeowner", "4-Tier Ventilated MS Shoe & Utility Cabinet", "6", "₹44,000", "New", "Medium"],
+        ["LD-2026-004", "8 Heavy-Duty Slotted Racks for Cold Storage", "Website", "Deccan Cold Chain & Pharma Storage", "Industrial", "Dr. Meera J.", "Operations", "Heavy-Duty Slotted Angle Storage Rack", "8", "₹1,48,000", "Contacted", "High"],
+        ["LD-2026-003", "18 Lobby MS Shoe & Utility Lockers — Wing A & B", "Referral", "Kothrud Residency Co-op Housing Society", "Domestic", "Prashant P.", "Society secretary", "4-Tier Ventilated MS Shoe & Utility Cabinet", "18", "₹1,22,400", "Qualified", "Medium"],
+        ["LD-2026-002", "15 CNC Tool Trolleys for Bhosari Machine Shop", "Cold call", "Bharat Precision Auto Components", "Industrial", "Vikramaditya M.", "Plant manager", "7-Drawer CNC Tool Trolley Workstation", "15", "₹3,60,000", "Proposal sent", "High"],
+        ["LD-2026-001", "40 Wire-Mesh Trolleys for Chakan Dock Expansion", "Repeat client", "Sahyadri Logistics & Warehousing Pvt. Ltd.", "Industrial", "Rajesh K.", "Warehouse operations", "Heavy-Duty Collapsible Wire-Mesh Trolley", "40", "₹6,60,000", "Negotiation", "Urgent"]
+      ];
+      const icon = {
+        stage: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M8.5 12h7M12 8.5v7"/></svg>',
+        follow: '<svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 3v6M16 3v6M4 10h16M12 13v4M10 15h4"/></svg>',
+        edit: '<svg viewBox="0 0 24 24"><path d="m4 16-.8 4.8L8 20l10.8-10.8a2.1 2.1 0 0 0-3-3L5 17"/></svg>'
+      };
+      const options = [
+        { id: "option-a", title: "A · Clear hierarchy", note: "Keep the familiar table; strengthen titles and make status chips quieter.", mode: "option-a", contact: false, chips: true },
+        { id: "option-b", title: "B · Customer-first", note: "Give company/contact context more weight; use a calmer, compact status treatment.", mode: "option-b", contact: true, chips: true },
+        { id: "option-c", title: "C · Clean and compact", note: "Remove decorative pills; scan stages from a small semantic marker and plain text.", mode: "option-c", contact: false, chips: false }
+      ];
+      function statusClass(stage) {
+        if (stage === "Won") return "won";
+        if (stage === "New" || stage === "Contacted" || stage === "Qualified") return "new";
+        return "progress";
+      }
+      function renderRow(r, option) {
+        const contact = option.contact
+          ? `<div class="contact-cell"><span class="avatar">${r[5].split(" ").map(part => part[0]).join("").slice(0, 2)}</span><span class="contact-info"><span class="contact-name">${r[5]}</span><span class="meta">${r[6]}</span></span></div>`
+          : `<span class="contact-name">${r[5]}</span><span class="meta">${r[6]}</span>`;
+        const status = option.chips
+          ? `<span class="stage ${statusClass(r[10])}">${r[10]}</span><span class="priority ${r[11].toLowerCase()}">${r[11]}</span>`
+          : `<span class="stage ${statusClass(r[10])}">${r[10]}</span><span class="priority ${r[11].toLowerCase()}">${r[11]} priority</span>`;
+        return `<tr>
+          <td><span class="lead-code">${r[0]}</span><span class="lead-title">${r[1]}</span><span class="meta">${r[2]}</span></td>
+          <td><div class="company">${r[3]}</div><span class="segment">${r[4]}</span></td>
+          <td>${contact}</td>
+          <td><div class="product-name">${r[7]}</div><div class="qty">${option.contact ? r[8] + " units" : "Qty " + r[8]}</div></td>
+          <td><span class="amount">${r[9]}</span></td>
+          <td><div class="stage-priority">${status}</div></td>
+          <td><div class="actions"><button class="action">${icon.stage}Stage</button><button class="action" aria-label="Schedule follow-up">${icon.follow}</button><button class="action" aria-label="Edit lead">${icon.edit}</button></div></td>
+        </tr>`;
+      }
+      document.querySelector("#mockups").innerHTML = options.map(option => `
+        <section id="${option.id}">
+          <div class="section-head"><h2>${option.title}</h2><p>${option.note}</p></div>
+          <div class="table-shell"><table class="${option.mode}">
+            <colgroup><col style="width:225px"><col style="width:210px"><col style="width:170px"><col style="width:220px"><col style="width:125px"><col style="width:160px"><col style="width:150px"></colgroup>
+            <thead><tr><th>Lead</th><th>Company &amp; segment</th><th>Contact</th><th>Product &amp; quantity</th><th>Est. value</th><th>Stage &amp; priority</th><th>Actions</th></tr></thead>
+            <tbody>${records.map(record => renderRow(record, option)).join("")}</tbody>
+          </table></div>
+        </section>`).join("");
+    </script>
+  </body>
+</html>

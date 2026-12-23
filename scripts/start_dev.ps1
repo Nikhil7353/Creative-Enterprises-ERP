@@ -18,3 +18,6 @@ Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$Root\backend
 
 Write-Host "Starting React Vite frontend on http://127.0.0.1:5173..."
 Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$Root\frontend'; npm run dev -- --host 127.0.0.1 --port 5173"
+
+Write-Host "Starting IndiaMART worker (syncs leads and sends overdue-call alerts)..."
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$Root\backend'; .\.venv\Scripts\python.exe manage.py indiamart_sync --loop"

@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import authenticate
+from django.contrib.auth.models import update_last_login
 from django.contrib.auth.models import User
 from django.db.models import Q, Sum
 from rest_framework import permissions, status, viewsets
@@ -48,6 +49,7 @@ class LoginView(APIView):
         user = authenticate(request, username=username, password=password)
         if not user or not user.is_active:
             return Response({"detail": "Invalid username or password."}, status=status.HTTP_401_UNAUTHORIZED)
+        update_last_login(None, user)  # token logins don't record this on their own
         refresh = RefreshToken.for_user(user)
         return Response({
             "access": str(refresh.access_token),
@@ -132,7 +134,8 @@ class NotificationViewSet(viewsets.ReadOnlyModelViewSet):
         notif.save()
         return Response(NotificationSerializer(notif).data)
 
-    @action(detail=False, methods=["post"])
+    # The frontend calls /notifications/read-all/.
+    @action(detail=False, methods=["post"], url_path="read-all")
     def read_all(self, request):
         self.get_queryset().filter(is_read=False).update(is_read=True)
         return Response({"status": "ok"})
@@ -144,6 +147,16 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_fields = ["module", "entity_type", "actor_role", "project_id_ref", "sales_order_id_ref"]
     search_fields = ["entity_label", "action", "actor_username", "reason", "previous_state", "new_state"]
 
+    def get_queryset(self):
+        from sales.scoping import activity_for
+
+        # Everyone but the Owner sees only their own activity.
+        qs = activity_for(self.request.user, super().get_queryset())
+        mine = (self.request.query_params.get("mine") or "").lower()
+        if mine in ("1", "true", "yes"):
+            qs = qs.filter(actor=self.request.user)
+        return qs
+
 
 class GlobalSearchView(APIView):
     def get(self, request):
@@ -152,27 +165,59 @@ class GlobalSearchView(APIView):
             return Response({"results": []})
 
         from finance.models import Invoice
-        from masters.models import Customer, Item
+        from masters.models import Customer, Item, Product
         from production.models import WorkOrder
         from projects.models import Project
         from purchasing.models import PurchaseOrder
-        from sales.models import SalesOrder
+        from sales.models import Lead, SalesContact, SalesOrder, SalesTask
+        from sales.scoping import contacts_for, leads_for, tasks_for
 
         results = []
-        for p in Project.objects.filter(Q(project_code__icontains=q) | Q(title__icontains=q) | Q(customer__name__icontains=q))[:6]:
-            results.append({"type": "Project", "label": f"{p.project_code} — {p.title}", "sub": p.customer.name, "link": f"/projects/{p.id}"})
-        for so in SalesOrder.objects.filter(Q(order_number__icontains=q) | Q(title__icontains=q) | Q(customer__name__icontains=q))[:6]:
-            results.append({"type": "Sales Order", "label": f"{so.order_number} — {so.title}", "sub": so.status, "link": f"/orders/{so.id}"})
-        for wo in WorkOrder.objects.filter(Q(wo_number__icontains=q) | Q(sales_order__order_number__icontains=q))[:5]:
-            results.append({"type": "Work Order", "label": f"{wo.wo_number} ({wo.sales_order.order_number})", "sub": wo.status, "link": f"/orders/{wo.sales_order_id}?tab=production"})
-        for po in PurchaseOrder.objects.filter(Q(po_number__icontains=q) | Q(vendor__name__icontains=q))[:5]:
-            results.append({"type": "Purchase Order", "label": f"{po.po_number} — {po.vendor.name}", "sub": po.status, "link": "/purchasing"})
+        is_sales_only = user_has_any_role(request.user, [ROLE_SALES]) and not user_has_any_role(request.user, [ROLE_OWNER])
+
+        if user_has_any_role(request.user, [ROLE_OWNER, ROLE_SALES]):
+            for ld in leads_for(request.user, Lead.objects.all()).filter(
+                Q(lead_code__icontains=q) | Q(title__icontains=q) | Q(company_name__icontains=q) | Q(company__name__icontains=q)
+            )[:5]:
+                results.append({"type": "Lead", "label": f"{ld.lead_code} — {ld.title}", "sub": f"{ld.stage} · {ld.company_type}", "link": "/sales/leads"})
+            for tsk in tasks_for(request.user, SalesTask.objects.all()).filter(
+                Q(task_key__icontains=q) | Q(title__icontains=q) | Q(labels__icontains=q)
+            )[:5]:
+                results.append({"type": "Task", "label": f"{tsk.task_key} — {tsk.title}", "sub": f"{tsk.status} · {tsk.priority}", "link": "/sales/tasks"})
+            for ct in contacts_for(request.user, SalesContact.objects.all()).filter(
+                Q(full_name__icontains=q) | Q(phone__icontains=q) | Q(company__name__icontains=q)
+            )[:5]:
+                results.append({"type": "Contact", "label": ct.full_name, "sub": ct.company.name if ct.company else ct.phone, "link": "/sales/contacts"})
+            for prod in Product.objects.filter(Q(code__icontains=q) | Q(name__icontains=q) | Q(category__icontains=q))[:5]:
+                results.append({"type": "Product", "label": f"{prod.code} — {prod.name}", "sub": prod.category, "link": "/sales/products"})
+
+        for cust in Customer.objects.filter(Q(code__icontains=q) | Q(name__icontains=q) | Q(city__icontains=q))[:5]:
+            results.append({
+                "type": f"{cust.company_type} Company",
+                "label": f"{cust.code} — {cust.name}",
+                "sub": cust.city,
+                "link": "/sales/companies" if user_has_any_role(request.user, [ROLE_SALES]) else "/masters",
+            })
+
+        if not is_sales_only:
+            for p in Project.objects.filter(Q(project_code__icontains=q) | Q(title__icontains=q) | Q(customer__name__icontains=q))[:6]:
+                results.append({"type": "Project", "label": f"{p.project_code} — {p.title}", "sub": p.customer.name, "link": f"/projects/{p.id}"})
+            for so in SalesOrder.objects.filter(Q(order_number__icontains=q) | Q(title__icontains=q) | Q(customer__name__icontains=q))[:6]:
+                results.append({"type": "Sales Order", "label": f"{so.order_number} — {so.title}", "sub": so.status, "link": f"/orders/{so.id}"})
+            for wo in WorkOrder.objects.filter(Q(wo_number__icontains=q) | Q(sales_order__order_number__icontains=q))[:5]:
+                results.append({"type": "Work Order", "label": f"{wo.wo_number} ({wo.sales_order.order_number})", "sub": wo.status, "link": f"/orders/{wo.sales_order_id}?tab=production"})
+            for po in PurchaseOrder.objects.filter(Q(po_number__icontains=q) | Q(vendor__name__icontains=q))[:5]:
+                results.append({"type": "Purchase Order", "label": f"{po.po_number} — {po.vendor.name}", "sub": po.status, "link": "/purchasing"})
+            for item in Item.objects.filter(Q(code__icontains=q) | Q(name__icontains=q))[:5]:
+                results.append({"type": "Item", "label": f"{item.code} — {item.name}", "sub": item.category, "link": "/stores"})
+
         for inv in Invoice.objects.filter(Q(invoice_number__icontains=q) | Q(sales_order__order_number__icontains=q))[:5]:
-            results.append({"type": "Demo Invoice", "label": f"{inv.invoice_number} (INR {inv.total_amount_inr})", "sub": inv.status, "link": f"/orders/{inv.sales_order_id}?tab=finance"})
-        for item in Item.objects.filter(Q(code__icontains=q) | Q(name__icontains=q))[:5]:
-            results.append({"type": "Item", "label": f"{item.code} — {item.name}", "sub": item.category, "link": "/stores"})
-        for cust in Customer.objects.filter(Q(code__icontains=q) | Q(name__icontains=q))[:4]:
-            results.append({"type": "Customer", "label": f"{cust.code} — {cust.name}", "sub": cust.city, "link": "/masters"})
+            results.append({
+                "type": "Invoice",
+                "label": f"{inv.invoice_number} (INR {inv.total_amount_inr})",
+                "sub": inv.status,
+                "link": "/sales/payments" if is_sales_only else f"/orders/{inv.sales_order_id}?tab=finance",
+            })
 
         return Response({"results": results})
 

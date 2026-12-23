@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="48" height="48" role="img" aria-label="Creative Enterprises">
+  <defs>
+    <linearGradient id="ce-ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9CA3AF" />
+      <stop offset="30%" stop-color="#E5E7EB" />
+      <stop offset="65%" stop-color="#6B7280" />
+      <stop offset="100%" stop-color="#D1D5DB" />
+    </linearGradient>
+    <clipPath id="ce-top-clip">
+      <path d="M 0,0 H 120 V 58 Q 62,52 16,96 L 0,96 Z" />
+    </clipPath>
+    <clipPath id="ce-bottom-clip">
+      <path d="M 0,96 L 16,96 Q 62,52 120,58 V 120 H 0 Z" />
+    </clipPath>
+  </defs>
+  <circle cx="60" cy="60" r="55" fill="#FFFFFF" stroke="url(#ce-ring)" stroke-width="5" />
+  <g clip-path="url(#ce-top-clip)" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="66" letter-spacing="-4">
+    <text x="58" y="84" text-anchor="middle" fill="#D92323">CE</text>
+  </g>
+  <g clip-path="url(#ce-bottom-clip)" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="66" letter-spacing="-4">
+    <text x="58" y="84" text-anchor="middle" fill="#172554">CE</text>
+  </g>
+  <path d="M 15,89 Q 48,51 93,56 L 91,61 Q 52,58 24,97 Z" fill="#2E3B8E" />
+</svg>

@@ -1,11 +1,18 @@
 from decimal import Decimal
 from django.conf import settings
-from django.core.validators import MinValueValidator
+from django.core.exceptions import ValidationError
+from django.core.validators import FileExtensionValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 
+from core.models import get_effective_today
 from masters.models import Customer, Item, Product, Unit
 from projects.models import Project, Requirement
+
+
+def validate_lead_document_size(document):
+    if document.size > 10 * 1024 * 1024:
+        raise ValidationError("Lead documents must be 10 MB or smaller.")
 
 
 class Quotation(models.Model):
@@ -26,6 +33,7 @@ class Quotation(models.Model):
 
     quote_number = models.CharField(max_length=32, db_index=True)
     version = models.PositiveIntegerField(default=1)
+    lead = models.ForeignKey("Lead", null=True, blank=True, on_delete=models.SET_NULL, related_name="quotations")
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="quotations")
     requirement = models.ForeignKey(Requirement, null=True, blank=True, on_delete=models.SET_NULL, related_name="quotations")
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="quotations")
@@ -47,6 +55,11 @@ class Quotation(models.Model):
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     approved_at = models.DateTimeField(null=True, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    # Set when the Owner sends a quotation back to Sales; the quote returns to Draft.
+    rejection_reason = models.TextField(blank=True)
+    rejected_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    rejected_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     is_demo = models.BooleanField(default=True, db_index=True)
 
@@ -175,3 +188,567 @@ class BOMOperation(models.Model):
 
     class Meta:
         ordering = ["sequence", "id"]
+
+
+class SalesContact(models.Model):
+    """Individual contact person at a Domestic or Industrial company or prospect."""
+
+    company = models.ForeignKey(
+        Customer,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="contacts",
+    )
+    company_name_text = models.CharField(max_length=200, blank=True)
+    company_type = models.CharField(
+        max_length=24,
+        choices=Customer.COMPANY_TYPE_CHOICES,
+        default=Customer.COMPANY_TYPE_INDUSTRIAL,
+        db_index=True,
+    )
+    first_name = models.CharField(max_length=70, blank=True)
+    last_name = models.CharField(max_length=70, blank=True)
+    full_name = models.CharField(max_length=140)
+    designation = models.CharField(max_length=100, blank=True)
+    department = models.CharField(max_length=100, blank=True)
+    phone = models.CharField(max_length=40)
+    whatsapp = models.CharField(max_length=40, blank=True)
+    email = models.EmailField(blank=True)
+    date_of_birth = models.DateField(null=True, blank=True)
+    anniversary_date = models.DateField(null=True, blank=True)
+    country = models.CharField(max_length=100, default="India")
+    state = models.CharField(max_length=100, blank=True)
+    city = models.CharField(max_length=80, default="Pune")
+    pincode = models.CharField(max_length=20, blank=True)
+    address = models.TextField(blank=True)
+    linkedin_url = models.CharField(max_length=500, blank=True)
+    twitter_url = models.CharField(max_length=500, blank=True)
+    youtube_url = models.CharField(max_length=500, blank=True)
+    facebook_url = models.CharField(max_length=500, blank=True)
+    instagram_url = models.CharField(max_length=500, blank=True)
+    tags = models.JSONField(default=list, blank=True)
+    alternate_phone_1 = models.CharField(max_length=40, blank=True)
+    alternate_phone_2 = models.CharField(max_length=40, blank=True)
+    is_primary = models.BooleanField(default=False)
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="created_contacts",
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+    is_demo = models.BooleanField(default=False, db_index=True)
+
+    class Meta:
+        ordering = ["-is_primary", "full_name", "-id"]
+
+    def save(self, *args, **kwargs):
+        if not self.first_name and not self.last_name and self.full_name.strip():
+            name_parts = self.full_name.strip().split(maxsplit=1)
+            self.first_name = name_parts[0]
+            self.last_name = name_parts[1] if len(name_parts) > 1 else ""
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        comp = self.company.name if self.company else self.company_name_text or self.company_type
+        return f"{self.full_name} ({comp})"
+
+
+class Lead(models.Model):
+    """Sales pipeline lead tracked by a salesman from enquiry to Won/Lost."""
+
+    STAGE_NEW = "New"
+    STAGE_CONTACTED = "Contacted"
+    STAGE_QUALIFIED = "Qualified"
+    STAGE_PROPOSAL = "Proposal Sent"
+    STAGE_NEGOTIATION = "Negotiation"
+    STAGE_WON = "Won"
+    STAGE_LOST = "Lost"
+    STAGE_CHOICES = [
+        (STAGE_NEW, "New"),
+        (STAGE_CONTACTED, "Contacted"),
+        (STAGE_QUALIFIED, "Qualified"),
+        (STAGE_PROPOSAL, "Proposal Sent"),
+        (STAGE_NEGOTIATION, "Negotiation"),
+        (STAGE_WON, "Won"),
+        (STAGE_LOST, "Lost"),
+    ]
+
+    SOURCE_CHOICES = [
+        ("Website", "Website"),
+        ("IndiaMART", "IndiaMART"),
+        ("Referral", "Referral"),
+        ("Cold Call", "Cold Call"),
+        ("Trade Show", "Trade Show"),
+        ("Walk-in", "Walk-in"),
+        ("Repeat Client", "Repeat Client"),
+    ]
+
+    PRIORITY_CHOICES = [
+        ("Low", "Low"),
+        ("Medium", "Medium"),
+        ("High", "High"),
+        ("Urgent", "Urgent"),
+    ]
+
+    lead_code = models.CharField(max_length=32, unique=True)
+    title = models.CharField(max_length=200)
+    pipeline = models.CharField(max_length=80, default="Online Leads")
+    company = models.ForeignKey(
+        Customer,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="leads",
+    )
+    company_name = models.CharField(max_length=200, blank=True)
+    company_type = models.CharField(
+        max_length=24,
+        choices=Customer.COMPANY_TYPE_CHOICES,
+        default=Customer.COMPANY_TYPE_INDUSTRIAL,
+        db_index=True,
+    )
+    contact = models.ForeignKey(
+        SalesContact,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="leads",
+    )
+    contact_name = models.CharField(max_length=140, blank=True)
+    contact_phone = models.CharField(max_length=40, blank=True)
+    contact_email = models.EmailField(blank=True)
+    additional_contacts = models.ManyToManyField(
+        SalesContact,
+        blank=True,
+        related_name="additional_leads",
+    )
+    product = models.ForeignKey(
+        Product,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="leads",
+    )
+    quantity = models.DecimalField(
+        max_digits=14,
+        decimal_places=3,
+        default=Decimal("1.000"),
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    estimated_value_inr = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[MinValueValidator(Decimal("0.00"))],
+    )
+    source = models.CharField(max_length=32, choices=SOURCE_CHOICES, default="Cold Call")
+    stage = models.CharField(max_length=24, choices=STAGE_CHOICES, default=STAGE_NEW, db_index=True)
+    priority = models.CharField(max_length=16, choices=PRIORITY_CHOICES, default="Medium")
+    next_followup_date = models.DateField(null=True, blank=True)
+    expected_close_date = models.DateField(null=True, blank=True)
+    actual_close_date = models.DateField(null=True, blank=True)
+    document = models.FileField(
+        upload_to="lead-documents/%Y/%m/",
+        blank=True,
+        null=True,
+        validators=[
+            FileExtensionValidator(["pdf", "doc", "docx", "xls", "xlsx", "txt", "png", "jpg", "jpeg"]),
+            validate_lead_document_size,
+        ],
+    )
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="assigned_leads",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="created_leads",
+    )
+    notes = models.TextField(blank=True)
+    tags = models.JSONField(default=list, blank=True)
+    lost_reason = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+    is_demo = models.BooleanField(default=False, db_index=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.lead_code} - {self.title} ({self.stage})"
+
+
+class LeadProduct(models.Model):
+    lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name="product_lines")
+    product = models.ForeignKey(
+        Product,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="lead_product_lines",
+    )
+    quantity = models.DecimalField(
+        max_digits=14,
+        decimal_places=3,
+        default=Decimal("1.000"),
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+
+    def __str__(self) -> str:
+        return f"{self.lead.lead_code} - {self.product or 'Custom product'} x {self.quantity}"
+
+
+class FollowUp(models.Model):
+    """Scheduled salesman follow-up (call, visit, WhatsApp, email, quotation follow-up)."""
+
+    TYPE_CALL = "Call"
+    TYPE_EMAIL = "Email"
+    TYPE_WHATSAPP = "WhatsApp"
+    TYPE_SITE_VISIT = "Site Visit"
+    TYPE_MEETING = "Demo / Meeting"
+    TYPE_QUOTE = "Quotation Followup"
+    TYPE_CHOICES = [
+        (TYPE_CALL, "Call"),
+        (TYPE_EMAIL, "Email"),
+        (TYPE_WHATSAPP, "WhatsApp"),
+        (TYPE_SITE_VISIT, "Site Visit"),
+        (TYPE_MEETING, "Demo / Meeting"),
+        (TYPE_QUOTE, "Quotation Followup"),
+    ]
+
+    STATUS_PENDING = "Pending"
+    STATUS_COMPLETED = "Completed"
+    STATUS_RESCHEDULED = "Rescheduled"
+    STATUS_CANCELLED = "Cancelled"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Pending"),
+        (STATUS_COMPLETED, "Completed"),
+        (STATUS_RESCHEDULED, "Rescheduled"),
+        (STATUS_CANCELLED, "Cancelled"),
+    ]
+
+    lead = models.ForeignKey(
+        Lead,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="followups",
+    )
+    company = models.ForeignKey(
+        Customer,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="followups",
+    )
+    contact = models.ForeignKey(
+        SalesContact,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="followups",
+    )
+    followup_type = models.CharField(max_length=32, choices=TYPE_CHOICES, default=TYPE_CALL)
+    subject = models.CharField(max_length=200)
+    due_date = models.DateField(db_index=True)
+    due_time = models.CharField(max_length=16, blank=True, default="11:00")
+    status = models.CharField(max_length=24, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True)
+    outcome = models.TextField(blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="assigned_followups",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="created_followups",
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+    is_demo = models.BooleanField(default=False, db_index=True)
+
+    class Meta:
+        ordering = ["due_date", "due_time", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.followup_type}: {self.subject} ({self.due_date})"
+
+
+class SalesPaymentCollection(models.Model):
+    """Customer payment / booking advance logged by a salesman against an order, invoice, or lead."""
+
+    TYPE_ADVANCE = "Booking Advance"
+    TYPE_INVOICE = "Invoice Payment"
+    TYPE_MILESTONE = "Milestone Payment"
+    TYPE_CHOICES = [
+        (TYPE_ADVANCE, "Booking Advance"),
+        (TYPE_INVOICE, "Invoice Payment"),
+        (TYPE_MILESTONE, "Milestone Payment"),
+    ]
+
+    METHOD_CHOICES = [
+        ("NEFT", "NEFT"),
+        ("RTGS", "RTGS"),
+        ("UPI", "UPI"),
+        ("Cheque", "Cheque"),
+        ("Cash", "Cash"),
+    ]
+
+    STATUS_COLLECTED = "Collected"
+    STATUS_PENDING = "Pending Verification"
+    STATUS_VERIFIED = "Verified"
+    STATUS_CHOICES = [
+        (STATUS_COLLECTED, "Collected"),
+        (STATUS_PENDING, "Pending Verification"),
+        (STATUS_VERIFIED, "Verified"),
+    ]
+
+    collection_number = models.CharField(max_length=32, unique=True)
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="sales_collections")
+    lead = models.ForeignKey(Lead, null=True, blank=True, on_delete=models.SET_NULL, related_name="sales_collections")
+    sales_order = models.ForeignKey(SalesOrder, null=True, blank=True, on_delete=models.SET_NULL, related_name="sales_collections")
+    invoice = models.ForeignKey("finance.Invoice", null=True, blank=True, on_delete=models.SET_NULL, related_name="sales_collections")
+    payment_type = models.CharField(max_length=24, choices=TYPE_CHOICES, default=TYPE_ADVANCE)
+    amount_inr = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+    payment_date = models.DateField(default=get_effective_today)
+    method = models.CharField(max_length=24, choices=METHOD_CHOICES, default="NEFT")
+    reference_no = models.CharField(max_length=80, blank=True)
+    status = models.CharField(max_length=24, choices=STATUS_CHOICES, default=STATUS_COLLECTED, db_index=True)
+    notes = models.TextField(blank=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="sales_collections",
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+    is_demo = models.BooleanField(default=False, db_index=True)
+
+    class Meta:
+        ordering = ["-payment_date", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.collection_number} - {self.customer.name} (INR {self.amount_inr})"
+
+
+class SalesTask(models.Model):
+    """Jira-style task / issue board item for Sales & Marketing execution."""
+
+    TYPE_TASK = "Task"
+    TYPE_CAMPAIGN = "Campaign"
+    TYPE_PROPOSAL = "Proposal"
+    TYPE_SITE_VISIT = "Site Visit"
+    TYPE_CLIENT_ISSUE = "Client Issue"
+    TYPE_FOLLOWUP = "Follow-up"
+    TYPE_CHOICES = [
+        (TYPE_TASK, "Task"),
+        (TYPE_CAMPAIGN, "Campaign"),
+        (TYPE_PROPOSAL, "Proposal"),
+        (TYPE_SITE_VISIT, "Site Visit"),
+        (TYPE_CLIENT_ISSUE, "Client Issue"),
+        (TYPE_FOLLOWUP, "Follow-up"),
+    ]
+
+    STATUS_BACKLOG = "Backlog"
+    STATUS_TODO = "To Do"
+    STATUS_IN_PROGRESS = "In Progress"
+    STATUS_IN_REVIEW = "In Review"
+    STATUS_DONE = "Done"
+    STATUS_CHOICES = [
+        (STATUS_BACKLOG, "Backlog"),
+        (STATUS_TODO, "To Do"),
+        (STATUS_IN_PROGRESS, "In Progress"),
+        (STATUS_IN_REVIEW, "In Review"),
+        (STATUS_DONE, "Done"),
+    ]
+
+    PRIORITY_LOW = "Low"
+    PRIORITY_MEDIUM = "Medium"
+    PRIORITY_HIGH = "High"
+    PRIORITY_CRITICAL = "Critical"
+    PRIORITY_CHOICES = [
+        (PRIORITY_LOW, "Low"),
+        (PRIORITY_MEDIUM, "Medium"),
+        (PRIORITY_HIGH, "High"),
+        (PRIORITY_CRITICAL, "Critical"),
+    ]
+
+    task_key = models.CharField(max_length=24, unique=True)
+    title = models.CharField(max_length=220)
+    description = models.TextField(blank=True)
+    task_type = models.CharField(max_length=24, choices=TYPE_CHOICES, default=TYPE_TASK)
+    status = models.CharField(max_length=24, choices=STATUS_CHOICES, default=STATUS_TODO, db_index=True)
+    priority = models.CharField(max_length=16, choices=PRIORITY_CHOICES, default=PRIORITY_MEDIUM)
+    labels = models.CharField(max_length=200, blank=True)
+    story_points = models.PositiveSmallIntegerField(default=2)
+    due_date = models.DateField(null=True, blank=True, db_index=True)
+    lead = models.ForeignKey(Lead, null=True, blank=True, on_delete=models.SET_NULL, related_name="tasks")
+    company = models.ForeignKey(Customer, null=True, blank=True, on_delete=models.SET_NULL, related_name="sales_tasks")
+    assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="assigned_sales_tasks",
+    )
+    reporter = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="reported_sales_tasks",
+    )
+    checklist = models.JSONField(default=list, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+    is_demo = models.BooleanField(default=False, db_index=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.task_key} - {self.title} ({self.status})"
+
+
+class SalesTaskComment(models.Model):
+    task = models.ForeignKey(SalesTask, on_delete=models.CASCADE, related_name="comments")
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    body = models.TextField()
+    created_at = models.DateTimeField(default=timezone.now)
+    is_demo = models.BooleanField(default=False, db_index=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+
+class IndiaMartSettings(models.Model):
+    """Single row holding the IndiaMART Lead Manager connection and lead routing rules."""
+
+    crm_key = models.CharField(max_length=200, blank=True)
+    is_enabled = models.BooleanField(default=False)
+    test_mode = models.BooleanField(default=True)
+    sync_interval_minutes = models.PositiveSmallIntegerField(default=15)
+    alert_after_hours = models.PositiveSmallIntegerField(default=2)
+    assignment_pool = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name="indiamart_pools",
+    )
+    last_assigned = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+    last_sync_ok = models.BooleanField(default=True)
+    last_sync_message = models.CharField(max_length=255, blank=True)
+    last_window_end = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "IndiaMART settings"
+        verbose_name_plural = "IndiaMART settings"
+
+    @classmethod
+    def load(cls) -> "IndiaMartSettings":
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    def __str__(self) -> str:
+        return "IndiaMART settings"
+
+
+class IndiaMartEnquiry(models.Model):
+    """One buyer enquiry received from IndiaMART, linked to the lead it created or joined."""
+
+    REASON_REPEAT_BUYER = "repeat_buyer"
+    REASON_OPEN_LEAD = "open_lead"
+    REASON_ROUND_ROBIN = "round_robin"
+    REASON_NO_POOL = "no_pool"
+    REASON_MANUAL = "manual"
+    REASON_CHOICES = [
+        (REASON_REPEAT_BUYER, "Repeat buyer"),
+        (REASON_OPEN_LEAD, "Joined open lead"),
+        (REASON_ROUND_ROBIN, "Round-robin"),
+        (REASON_NO_POOL, "Waiting for Owner"),
+        (REASON_MANUAL, "Reassigned by Owner"),
+    ]
+
+    unique_query_id = models.CharField(max_length=64, unique=True)
+    query_type = models.CharField(max_length=8, blank=True)
+    query_time = models.DateTimeField(null=True, blank=True)
+    sender_name = models.CharField(max_length=140, blank=True)
+    sender_mobile = models.CharField(max_length=40, blank=True)
+    sender_email = models.CharField(max_length=200, blank=True)
+    sender_company = models.CharField(max_length=200, blank=True)
+    sender_city = models.CharField(max_length=80, blank=True)
+    sender_state = models.CharField(max_length=100, blank=True)
+    sender_pincode = models.CharField(max_length=20, blank=True)
+    sender_address = models.TextField(blank=True)
+    product_name = models.CharField(max_length=255, blank=True)
+    mcat_name = models.CharField(max_length=255, blank=True)
+    message = models.TextField(blank=True)
+    receiver_mobile = models.CharField(max_length=40, blank=True)
+    call_duration = models.CharField(max_length=20, blank=True)
+    raw = models.JSONField(default=dict, blank=True)
+    lead = models.ForeignKey(
+        Lead,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="indiamart_enquiries",
+    )
+    contact = models.ForeignKey(
+        SalesContact,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="indiamart_enquiries",
+    )
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="indiamart_enquiries",
+    )
+    assignment_reason = models.CharField(max_length=24, choices=REASON_CHOICES, blank=True)
+    is_test = models.BooleanField(default=False, db_index=True)
+    received_at = models.DateTimeField(default=timezone.now, db_index=True)
+    first_contacted_at = models.DateTimeField(null=True, blank=True)
+    overdue_alerted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-received_at", "-id"]
+        verbose_name = "IndiaMART enquiry"
+        verbose_name_plural = "IndiaMART enquiries"
+
+    def __str__(self) -> str:
+        return f"{self.unique_query_id} - {self.sender_name}"

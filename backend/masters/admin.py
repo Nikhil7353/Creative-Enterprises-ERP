@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Customer, Item, Product, StoreLocation, Unit, Vendor
+from .models import Customer, Item, Product, ProductImage, StoreLocation, Unit, Vendor
 
 
 @admin.register(Unit)
@@ -16,8 +16,9 @@ class StoreLocationAdmin(admin.ModelAdmin):
 
 @admin.register(Customer)
 class CustomerAdmin(admin.ModelAdmin):
-    list_display = ("code", "name", "contact_person", "city", "phone", "is_active")
-    search_fields = ("code", "name", "city")
+    list_display = ("code", "name", "company_type", "industry_segment", "contact_person", "city", "phone", "is_active")
+    list_filter = ("company_type", "is_active", "city")
+    search_fields = ("code", "name", "city", "industry_segment")
 
 
 @admin.register(Vendor)
@@ -26,11 +27,17 @@ class VendorAdmin(admin.ModelAdmin):
     search_fields = ("code", "name", "city")
 
 
+class ProductImageInline(admin.TabularInline):
+    model = ProductImage
+    extra = 0
+
+
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
     list_display = ("code", "name", "category", "unit", "base_selling_price_inr", "is_active")
     list_filter = ("category", "is_active")
     search_fields = ("code", "name")
+    inlines = [ProductImageInline]
 
 
 @admin.register(Item)

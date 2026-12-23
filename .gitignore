@@ -1,8 +1,10 @@
 # Python / Django
 __pycache__/
 *.py[cod]
+.venv/
 backend/.venv/
 backend/.env
+backend/media/
 backend/staticfiles/
 *.sqlite3
 

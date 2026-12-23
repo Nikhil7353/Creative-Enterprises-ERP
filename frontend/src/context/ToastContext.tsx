@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
+import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 
 interface Toast {
   id: number;
@@ -50,24 +51,39 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         {toasts.map((t) => (
           <div
             key={t.id}
+            className="ui-glass-toast"
             style={{
-              padding: '12px 16px',
-              borderRadius: 8,
+              padding: '12px 14px',
+              borderRadius: 11,
               fontWeight: 600,
               fontSize: 13,
-              boxShadow: '0 8px 20px rgba(15,23,42,0.16)',
               backgroundColor:
-                t.type === 'error' ? '#FFF4E8' : t.type === 'warning' ? '#FFF4E8' : '#ECFDF5',
-              color: t.type === 'error' ? '#C2410C' : t.type === 'warning' ? '#C2410C' : '#15803D',
+                t.type === 'error'
+                  ? 'rgba(254, 242, 242, 0.9)'
+                  : t.type === 'warning'
+                    ? 'rgba(255, 244, 232, 0.92)'
+                    : 'rgba(236, 253, 245, 0.9)',
+              color: t.type === 'error' ? '#b91c1c' : t.type === 'warning' ? '#c2410c' : '#15803d',
               border:
-                t.type === 'success' ? '1px solid #86EFAC' : '1px solid #FDBA74',
+                t.type === 'success'
+                  ? '1px solid rgba(134, 239, 172, 0.85)'
+                  : t.type === 'error'
+                    ? '1px solid rgba(252, 165, 165, 0.85)'
+                    : '1px solid rgba(253, 186, 116, 0.85)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: 12,
+              gap: 10,
             }}
           >
-            <span>{t.message}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {t.type === 'success' ? (
+                <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+              ) : (
+                <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+              )}
+              <span>{t.message}</span>
+            </div>
             <button
               type="button"
               onClick={() => setToasts((p) => p.filter((x) => x.id !== t.id))}
@@ -76,11 +92,14 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 background: 'transparent',
                 cursor: 'pointer',
                 color: 'inherit',
-                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                padding: 2,
+                opacity: 0.75,
               }}
               aria-label="Dismiss notification"
             >
-              ×
+              <X size={14} />
             </button>
           </div>
         ))}

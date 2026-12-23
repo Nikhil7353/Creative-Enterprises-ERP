@@ -20,6 +20,7 @@ function Resolve-PgBin {
         return Split-Path $cmd.Source -Parent
     }
     $candidates = @(
+        "C:\Program Files\PostgreSQL\18\bin",
         "C:\Program Files\PostgreSQL\17\bin",
         "C:\Program Files\PostgreSQL\16\bin",
         "C:\Program Files\PostgreSQL\15\bin"

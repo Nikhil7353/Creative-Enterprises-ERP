@@ -1,6 +1,15 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from sales.indiamart_api import (
+    IndiaMartClearTestView,
+    IndiaMartEnquiriesView,
+    IndiaMartReassignView,
+    IndiaMartSettingsView,
+    IndiaMartSyncView,
+)
+
+from .admin_api import ApprovalCountView, ApprovalsView, RolesView, StaffViewSet
 from .views import (
     AuditLogViewSet,
     DemoConfigView,
@@ -16,6 +25,7 @@ from .views import (
 router = DefaultRouter()
 router.register("notifications", NotificationViewSet, basename="notification")
 router.register("audit-logs", AuditLogViewSet, basename="audit-log")
+router.register("admin/users", StaffViewSet, basename="admin-user")
 
 urlpatterns = [
     path("auth/login/", LoginView.as_view(), name="auth-login"),
@@ -26,5 +36,17 @@ urlpatterns = [
     path("reminders/run/", RunRemindersView.as_view(), name="reminders-run"),
     path("search/", GlobalSearchView.as_view(), name="global-search"),
     path("dashboard/", OwnerDashboardView.as_view(), name="owner-dashboard"),
+    path("admin/approvals/", ApprovalsView.as_view(), name="admin-approvals"),
+    path("admin/approvals/count/", ApprovalCountView.as_view(), name="admin-approvals-count"),
+    path("admin/roles/", RolesView.as_view(), name="admin-roles"),
+    path("admin/indiamart/settings/", IndiaMartSettingsView.as_view(), name="admin-indiamart-settings"),
+    path("admin/indiamart/sync/", IndiaMartSyncView.as_view(), name="admin-indiamart-sync"),
+    path("admin/indiamart/enquiries/", IndiaMartEnquiriesView.as_view(), name="admin-indiamart-enquiries"),
+    path(
+        "admin/indiamart/enquiries/<int:pk>/reassign/",
+        IndiaMartReassignView.as_view(),
+        name="admin-indiamart-reassign",
+    ),
+    path("admin/indiamart/clear-test/", IndiaMartClearTestView.as_view(), name="admin-indiamart-clear-test"),
     path("", include(router.urls)),
 ]

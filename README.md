@@ -26,6 +26,16 @@ Working manufacturing ERP demo built for **Creative Enterprises** (Pune manufact
 
 ## Setup & Startup Commands
 
+### Run both servers
+
+After completing the setup steps below, run this command from the repository root. It starts local PostgreSQL and launches the Django backend and Vite frontend in separate PowerShell windows.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start_dev.ps1
+```
+
+Open the [frontend](http://127.0.0.1:5173) or [Django Admin](http://127.0.0.1:8000/admin/). To start each service manually, use the backend command in step 3 and the frontend command in step 4 in separate terminals.
+
 ### 1. Environment Configuration
 Copy `.env.example` to `backend/.env` (already pre-populated for local demo setup):
 ```powershell
@@ -149,3 +159,5 @@ All demo accounts use password: **`creative123`**
 2. **Company Process Sign-off**: Confirm actual approval thresholds (PO amounts, delivery date changes, stock adjustments), fabrication work-center routing steps, scrap/return conventions, and HSN/GST tax slabs with the Creative Enterprises operations team.
 3. **Production Deployment & Scheduling**: Configure production `DJANGO_SECRET_KEY`, `DJANGO_DEBUG=False`, HTTPS reverse proxy, automated PostgreSQL backups, and OS cron/Task Scheduler / Celery Beat to execute `manage.py run_deadline_reminders` daily in `Asia/Kolkata`.
 4. **Media & Document Storage**: Drawing attachments currently store to local `backend/media/drawings/`; move to persistent object storage or backed-up network storage for production.
+
+
