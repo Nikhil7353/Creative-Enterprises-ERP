@@ -70,6 +70,7 @@ export interface SalesContactItem {
   company_name: string;
   company_name_text: string;
   company_code: string;
+  product_names?: string[];
   company_type: CompanyType;
   first_name: string;
   last_name: string;
@@ -149,6 +150,12 @@ export interface LeadItem {
   followups_count: number;
   pending_followups_count: number;
   indiamart?: LeadIndiaMart | null;
+  call_attempts?: { count: number; limit: number };
+  deal_value_inr?: string | null;
+  advance_percent?: string | null;
+  advance_asked_inr?: string | null;
+  payment_summary?: LeadPaymentSummary | null;
+  stage_changed_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -157,7 +164,10 @@ export interface LeadProductItem {
   id: number;
   product: number | null;
   product_code: string;
+  /** Catalogue name, or the custom item text when product is null. */
   product_name: string;
+  /** Made-to-order item typed by the salesperson; empty for catalogue lines. */
+  custom_name?: string;
   quantity: string;
 }
 
@@ -208,6 +218,25 @@ export interface ProductItem {
   description: string;
   images: ProductImageItem[];
   is_active: boolean;
+  /** Last 10 price changes, newest first. */
+  price_history?: ProductPriceChangeItem[];
+  /** How the product is selling: open leads that include it, quotations made for it, last quotation date. */
+  usage?: { open_leads: number; quotations: number; last_quoted_on: string | null };
+}
+
+export interface ProductPriceChangeItem {
+  old_price_inr: string;
+  new_price_inr: string;
+  changed_by_name: string;
+  changed_at: string;
+}
+
+export interface ProductCategoryItem {
+  id: number;
+  name: string;
+  is_active: boolean;
+  product_count: number;
+  created_at: string;
 }
 
 export interface UnitItem {
@@ -219,6 +248,10 @@ export interface UnitItem {
 
 export interface AuditLogItem {
   id: number;
+  /** Full name of the person, or "System". */
+  actor_name?: string;
+  /** Where the entry opens in the app, e.g. /sales/leads?lead=6. Empty when there is nowhere to go. */
+  link?: string;
   actor_username: string;
   actor_role: string;
   timestamp: string;
@@ -546,6 +579,17 @@ export interface QuotationItem {
   total_estimated_cost_inr: string;
   selling_price_inr: string;
   promised_delivery_date: string | null;
+  enquiry_ref: string;
+  enquiry_date: string | null;
+  delivery_term: string;
+  despatch_mode: string;
+  vendor_code: string;
+  payment_mode: string;
+  payment_term: string;
+  quote_validity: string;
+  destination: string;
+  ship_to: string;
+  extra_lines: Array<{ description: string; amount: string }>;
   status: QuoteStatus;
   notes: string;
   approved_by: number | null;
@@ -737,4 +781,17 @@ export interface IndiaMartSyncResult {
   ok: boolean;
   message: string;
   settings: IndiaMartSettingsData;
+}
+
+export interface LeadPaymentSummary {
+  deal_value_inr: string | null;
+  advance_percent: string | null;
+  advance_asked_inr: string | null;
+  received_inr: string;
+  verified_inr: string;
+  pending_verification_inr: string;
+  remaining_inr: string | null;
+  advance_due_inr: string | null;
+  paid_percent: number | null;
+  payments: Array<{ id: number; number: string; amount_inr: string; date: string; method: string; reference_no: string; status: string }>;
 }

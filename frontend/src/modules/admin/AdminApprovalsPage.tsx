@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, ChevronDown, ClipboardCheck, Clock, History, Inbox, Undo2 } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Clock, Undo2 } from 'lucide-react';
 import { api } from '../../api/client';
-import { EmptyState, ErrorBanner, LoadingState, PageHeader, formatINR, formatQty } from '../../components/ui';
+import { AdminHead, EmptyState, ErrorBanner, LoadingState, SegTabs, formatINR, formatINRShort, formatQty } from '../../components/ui';
 import type { ApprovalsResponse, PendingApproval, QuotationItem } from '../../types/erp';
 import { QuotationDecisionDialog, type QuoteDecision } from './QuotationDecisionDialog';
 
@@ -37,34 +37,29 @@ function PendingCard({ item, onDecide }: { item: PendingApproval; onDecide: (q: 
   ].filter(([, v]) => v);
 
   return (
-    <article className="approval-card card">
-      <div className="approval-card-main">
-        <div className="approval-card-info">
-          <div className="approval-card-meta">
-            <span className="approval-kind">Quotation</span>
+    <article className="card ad-approval">
+      <div className="ad-approval-main">
+        <div style={{ minWidth: 0 }}>
+          <div className="ad-approval-top">
             <span className="num">{item.reference}</span>
-            {q.lead_code && <span className="muted">· Lead {q.lead_code}</span>}
+            {q.lead_code && <span>· Lead <span className="num">{q.lead_code}</span></span>}
+            <span className={`ad-tag ${overdue ? 'late' : 'warn'}`}><Clock size={11} aria-hidden="true" /> {waitingText(item.waiting_hours)}</span>
           </div>
-          <h3 className="approval-card-title">{item.title}</h3>
-          <div className="approval-card-sub">
-            {item.counterparty} · {q.project_code} · {formatQty(q.quantity)} {q.unit_code}
-          </div>
-          <div className="approval-card-sub">
-            Requested by <strong>{item.requested_by || 'Sales'}</strong> · {dateTime(item.requested_at)}
-            <span className={`approval-wait ${overdue ? 'late' : ''}`}>
-              <Clock size={12} aria-hidden="true" /> {waitingText(item.waiting_hours)}
-            </span>
+          <h3 className="ad-approval-title">{item.title}</h3>
+          <div className="ad-approval-sub">
+            {item.counterparty} · {formatQty(q.quantity)} {q.unit_code} · from <strong>{item.requested_by || 'Sales'}</strong>, {dateTime(item.requested_at)}
           </div>
         </div>
-
-        <div className="approval-card-side">
-          <div className="approval-amount num">{formatINR(item.amount_inr)}</div>
-          {margin && (
-            <div className={`approval-margin ${margin.pct < 15 ? 'low' : ''}`}>
-              Margin {margin.pct.toFixed(1)}% · {formatINR(margin.amount)}
-            </div>
-          )}
-          <div className="approval-actions">
+        <div className="ad-approval-side">
+          <div style={{ textAlign: 'right' }}>
+            <div className="ad-approval-amount num" title={formatINR(item.amount_inr)}>{formatINRShort(item.amount_inr)}</div>
+            {margin && (
+              <div className={`ad-margin ${margin.pct < 15 ? 'low' : 'ok'}`} style={{ fontSize: 12, fontWeight: 650 }}>
+                Margin {margin.pct.toFixed(1)}%
+              </div>
+            )}
+          </div>
+          <div className="ad-approval-actions">
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => onDecide(q, 'reject')}>
               <Undo2 size={14} /> Send back
             </button>
@@ -78,31 +73,30 @@ function PendingCard({ item, onDecide }: { item: PendingApproval; onDecide: (q: 
       {q.rejection_reason && (
         <div className="approval-history-note">
           <Undo2 size={13} aria-hidden="true" />
-          <span>
-            Resubmitted. Previously sent back by {q.rejected_by_name || 'Owner'}: “{q.rejection_reason}”
-          </span>
+          <span>Resubmitted. Previously sent back by {q.rejected_by_name || 'Owner'}: “{q.rejection_reason}”</span>
         </div>
       )}
 
-      <button
-        type="button"
-        className="approval-details-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <ChevronDown size={14} style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform 0.15s ease' }} />
-        {open ? 'Hide details' : 'Show details'}
-      </button>
+      <div className="ad-approval-foot">
+        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <ChevronDown size={14} style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform 0.15s ease' }} />
+          {open ? 'Hide price & cost breakdown' : 'Price & cost breakdown'}
+        </button>
+        <span className="muted" style={{ marginLeft: 'auto', fontSize: 12 }}>{q.project_code}</span>
+      </div>
       {open && (
-        <dl className="approval-details">
+        <dl className="ad-approval-details">
           <div><dt>Product</dt><dd>{q.product_name || q.title}</dd></div>
           <div><dt>Quantity</dt><dd className="num">{formatQty(q.quantity)} {q.unit_code}</dd></div>
-          <div><dt>Delivery / validity</dt><dd>{q.promised_delivery_date ? new Date(`${q.promised_delivery_date}T12:00:00`).toLocaleDateString('en-IN') : '—'}</dd></div>
-          <div><dt>Unit price</dt><dd className="num">{Number(q.quantity) ? formatINR(Number(q.selling_price_inr) / Number(q.quantity)) : '—'}</dd></div>
+          <div><dt>Unit price</dt><dd className="num">{Number(q.quantity) ? formatINR((Number(q.selling_price_inr) - q.extra_lines.reduce((t, x) => t + Number(x.amount), 0)) / Number(q.quantity)) : '—'}</dd></div>
+          {q.extra_lines.map((x) => <div key={x.description}><dt>{x.description}</dt><dd className="num">{formatINR(x.amount)}</dd></div>)}
+          <div><dt>Quote total</dt><dd className="num">{formatINR(item.amount_inr)}</dd></div>
           <div><dt>Material cost</dt><dd className="num">{formatINR(q.estimated_material_cost_inr)}</dd></div>
           <div><dt>Labour cost</dt><dd className="num">{formatINR(q.estimated_labor_cost_inr)}</dd></div>
           <div><dt>Outside processing</dt><dd className="num">{formatINR(q.estimated_outside_processing_cost_inr)}</dd></div>
           <div><dt>Total est. cost</dt><dd className="num">{formatINR(q.total_estimated_cost_inr)}</dd></div>
+          <div><dt>Margin</dt><dd className={`num ad-margin ${!margin ? '' : margin.pct < 15 ? 'low' : 'ok'}`}>{margin ? `${margin.pct.toFixed(1)}% · ${formatINR(margin.amount)}` : 'No cost entered'}</dd></div>
+          <div><dt>Delivery / validity</dt><dd>{q.promised_delivery_date ? new Date(`${q.promised_delivery_date}T12:00:00`).toLocaleDateString('en-IN') : '—'}</dd></div>
           {specs.map(([label, value]) => (
             <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
           ))}
@@ -141,22 +135,25 @@ export function AdminApprovalsPage() {
 
   const pending = data?.pending || [];
   const recent = data?.recent || [];
+  const pendingTotal = pending.reduce((t, p) => t + Number(p.amount_inr || 0), 0);
 
   return (
-    <div>
-      <PageHeader
+    <div className="ad-page">
+      <AdminHead
         title="Approvals"
-        subtitle="Quotations waiting for your decision, oldest first"
-        icon={ClipboardCheck}
+        subtitle={pending.length ? `${pending.length} quote${pending.length === 1 ? '' : 's'} waiting · ${formatINRShort(pendingTotal)} in total · oldest first` : 'Nothing waiting. Quotes appear here as soon as Sales submits them.'}
       />
 
-      <div className="approval-tabs" role="tablist" aria-label="Approvals">
-        <button type="button" role="tab" aria-selected={tab === 'PENDING'} className={tab === 'PENDING' ? 'active' : ''} onClick={() => setTab('PENDING')}>
-          <Inbox size={15} /> Waiting for you {pending.length > 0 && <span className="approval-tab-count">{pending.length}</span>}
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'RECENT'} className={tab === 'RECENT' ? 'active' : ''} onClick={() => setTab('RECENT')}>
-          <History size={15} /> Recently decided
-        </button>
+      <div className="ad-toolbar">
+        <SegTabs
+          label="Approvals"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { key: 'PENDING', label: 'Waiting for you', count: pending.length, tone: pending.some((p) => p.waiting_hours >= 24) ? 'late' : '' },
+            { key: 'RECENT', label: 'Recently decided', count: recent.length },
+          ]}
+        />
       </div>
 
       {error && <ErrorBanner message={error} onRetry={load} />}
@@ -164,7 +161,7 @@ export function AdminApprovalsPage() {
         <LoadingState label="Loading approvals…" />
       ) : tab === 'PENDING' ? (
         pending.length ? (
-          <div className="approval-list">
+          <div className="ad-page" style={{ gap: 12 }}>
             {pending.map((item) => (
               <PendingCard key={`${item.kind}-${item.id}`} item={item} onDecide={(quote, decision) => setDialog({ quote, decision })} />
             ))}

@@ -89,15 +89,17 @@ export function Layout() {
 
   const [approvalCount, setApprovalCount] = useState(0);
   const [indiamartOverdue, setIndiamartOverdue] = useState(0);
+  const [paymentsPending, setPaymentsPending] = useState(0);
   const ownerView = isOwner(user);
 
   const loadApprovalCount = () => {
     if (!ownerView) return;
     api
-      .get<{ total: number; indiamart_overdue?: number }>('/admin/approvals/count/')
+      .get<{ total: number; indiamart_overdue?: number; payments_pending?: number }>('/admin/approvals/count/')
       .then((res) => {
         setApprovalCount(res.total);
         setIndiamartOverdue(res.indiamart_overdue || 0);
+        setPaymentsPending(res.payments_pending || 0);
       })
       .catch(() => {});
   };
@@ -226,6 +228,11 @@ export function Layout() {
                           {approvalCount > 99 ? '99+' : approvalCount}
                         </span>
                       )}
+                      {item.badge === 'payments' && paymentsPending > 0 && (
+                        <span className="nav-count" aria-label={`${paymentsPending} payments to verify`}>
+                          {paymentsPending > 99 ? '99+' : paymentsPending}
+                        </span>
+                      )}
                       {item.badge === 'indiamart' && indiamartOverdue > 0 && (
                         <span className="nav-count" aria-label={`${indiamartOverdue} not called in time`}>
                           {indiamartOverdue > 99 ? '99+' : indiamartOverdue}
@@ -274,7 +281,7 @@ export function Layout() {
                 type="search"
                 className="input"
                 style={{ paddingLeft: 32 }}
-                placeholder="Search leads, tasks, contacts, companies..."
+                placeholder="Search leads, products, contacts, companies..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onFocus={() => searchResults.length > 0 && setSearchOpen(true)}

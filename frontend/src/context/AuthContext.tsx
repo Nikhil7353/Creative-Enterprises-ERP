@@ -5,7 +5,7 @@ import type { UserSummary } from '../types/erp';
 interface AuthContextValue {
   user: UserSummary | null;
   loading: boolean;
-  login: (username: string, password: string) => Promise<UserSummary>;
+  login: (username: string, password: string, remember?: boolean) => Promise<UserSummary>;
   logout: () => void;
   hasRole: (...roles: string[]) => boolean;
 }
@@ -26,7 +26,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .get<UserSummary>('/auth/me/')
       .then((u) => {
         setUser(u);
-        setStoredAuth(token, u);
+        // The request above may have renewed the access token; keep the new one.
+        setStoredAuth(getStoredToken() || token, u);
       })
       .catch(() => {
         clearStoredAuth();
@@ -35,12 +36,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
-  async function login(username: string, password: string) {
-    const res = await api.post<{ access: string; user: UserSummary }>('/auth/login/', {
+  async function login(username: string, password: string, remember = false) {
+    const res = await api.post<{ access: string; refresh?: string; user: UserSummary }>('/auth/login/', {
       username,
       password,
+      remember,
     });
-    setStoredAuth(res.access, res.user);
+    setStoredAuth(res.access, res.user, res.refresh ?? null);
     setUser(res.user);
     return res.user;
   }

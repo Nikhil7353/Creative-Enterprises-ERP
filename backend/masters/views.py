@@ -6,13 +6,14 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from core.models import ROLE_OWNER, ROLE_PURCHASE, ROLE_SALES, ROLE_STORES
-from core.permissions import RoleRequiredPermission
-from core.services import log_audit
-from .models import Customer, Item, Product, ProductImage, StoreLocation, Unit, Vendor
+from core.permissions import RoleRequiredPermission, user_has_any_role
+from core.services import log_audit, notify_role
+from .models import Customer, Item, Product, ProductCategory, ProductImage, ProductPriceChange, StoreLocation, Unit, Vendor
 from .serializers import (
     CustomerLookupSerializer,
     CustomerSerializer,
     ItemSerializer,
+    ProductCategorySerializer,
     ProductSerializer,
     StoreLocationSerializer,
     UnitSerializer,
@@ -136,20 +137,135 @@ class VendorViewSet(_AuditedMasterMixin, viewsets.ModelViewSet):
     search_fields = ["code", "name", "city"]
 
 
+MAX_PRODUCT_IMAGES = 5
+
+
+def product_usage() -> dict:
+    """Per product id: open leads that include it, quotations made for it, and the last quotation date."""
+    from sales.models import Lead, LeadProduct, Quotation
+
+    closed = [Lead.STAGE_WON, Lead.STAGE_LOST]
+    open_leads: dict[int, set] = {}
+    for product_id, lead_id in LeadProduct.objects.filter(product__isnull=False).exclude(lead__stage__in=closed).values_list("product_id", "lead_id"):
+        open_leads.setdefault(product_id, set()).add(lead_id)
+    for product_id, lead_id in Lead.objects.filter(product__isnull=False).exclude(stage__in=closed).values_list("product_id", "id"):
+        open_leads.setdefault(product_id, set()).add(lead_id)
+
+    quotes: dict[int, set] = {}
+    last_quoted: dict[int, str] = {}
+    for product_id, number, created in Quotation.objects.filter(product__isnull=False).values_list("product_id", "quote_number", "created_at"):
+        quotes.setdefault(product_id, set()).add(number)
+        day = created.date().isoformat()
+        if day > last_quoted.get(product_id, ""):
+            last_quoted[product_id] = day
+
+    return {
+        pid: {
+            "open_leads": len(open_leads.get(pid, ())),
+            "quotations": len(quotes.get(pid, ())),
+            "last_quoted_on": last_quoted.get(pid),
+        }
+        for pid in set(open_leads) | set(quotes)
+    }
+
+
+class ProductCategoryViewSet(viewsets.ModelViewSet):
+    """Product categories. Sales and the Owner add them from the product form; only the Owner renames or retires one."""
+
+    queryset = ProductCategory.objects.all()
+    serializer_class = ProductCategorySerializer
+    permission_classes = [RoleRequiredPermission]
+    allowed_roles = [ROLE_OWNER, ROLE_SALES]
+    action_roles = {
+        "update": [ROLE_OWNER],
+        "partial_update": [ROLE_OWNER],
+        "destroy": [ROLE_OWNER],
+    }
+    http_method_names = ["get", "post", "patch", "head", "options"]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.request.query_params.get("all") != "1":
+            qs = qs.filter(is_active=True)
+        return qs
+
+    def get_serializer_context(self):
+        from django.db.models import Count
+
+        context = super().get_serializer_context()
+        context["category_counts"] = dict(Product.objects.values("category").annotate(n=Count("id")).values_list("category", "n"))
+        return context
+
+    def perform_create(self, serializer):
+        category = serializer.save(created_by=self.request.user)
+        log_audit(
+            actor=self.request.user,
+            module="masters",
+            entity_type="ProductCategory",
+            entity_id=category.id,
+            entity_label=category.name,
+            action="CREATE_PRODUCT_CATEGORY",
+            new_state="Active",
+            is_demo=False,
+        )
+
+    def perform_update(self, serializer):
+        old_name = serializer.instance.name
+        was_active = serializer.instance.is_active
+        category = serializer.save()
+        moved = 0
+        if category.name != old_name:
+            # Products store the category by name, so a rename carries over to every product in it.
+            moved = Product.objects.filter(category=old_name).update(category=category.name)
+        log_audit(
+            actor=self.request.user,
+            module="masters",
+            entity_type="ProductCategory",
+            entity_id=category.id,
+            entity_label=category.name,
+            action="UPDATE_PRODUCT_CATEGORY",
+            previous_state=f"{old_name} ({'Active' if was_active else 'Retired'})",
+            new_state=f"{category.name} ({'Active' if category.is_active else 'Retired'})",
+            details={"products_renamed": moved} if moved else None,
+            is_demo=False,
+        )
+
+
 class ProductViewSet(_AuditedMasterMixin, viewsets.ModelViewSet):
-    queryset = Product.objects.select_related("unit").prefetch_related("images").all()
+    queryset = Product.objects.select_related("unit").prefetch_related("images", "price_changes__changed_by").all()
     serializer_class = ProductSerializer
     permission_classes = [RoleRequiredPermission]
     allowed_roles = [ROLE_OWNER, ROLE_SALES]
     filterset_fields = ["category", "is_active"]
     search_fields = ["code", "name", "category", "description"]
 
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        if self.action in ("list", "retrieve", "update", "partial_update", "create"):
+            context["product_usage"] = product_usage()
+        return context
+
     def _uploaded_images(self):
         return self.request.FILES.getlist("images") or self.request.FILES.getlist("image")
 
-    def _validate_uploaded_images(self, files):
-        if len(files) > 5:
-            raise ValidationError({"images": "Upload up to 5 product images."})
+    def _removed_image_ids(self):
+        raw = self.request.data.getlist("remove_image_ids") if hasattr(self.request.data, "getlist") else self.request.data.get("remove_image_ids", [])
+        if isinstance(raw, str):
+            raw = [raw]
+        ids = []
+        for value in raw or []:
+            for part in str(value).split(","):
+                if part.strip().isdigit():
+                    ids.append(int(part.strip()))
+        return ids
+
+    def _validate_uploaded_images(self, files, product=None):
+        kept = 0
+        if product is not None:
+            kept = product.images.exclude(id__in=self._removed_image_ids()).count()
+        if kept + len(files) > MAX_PRODUCT_IMAGES:
+            room = max(0, MAX_PRODUCT_IMAGES - kept)
+            raise ValidationError({"images": f"A product can have up to {MAX_PRODUCT_IMAGES} photos. It has {kept}, so you can add {room} more."})
         allowed_types = {"image/jpeg", "image/png", "image/webp", "image/gif"}
         for file in files:
             content_type = getattr(file, "content_type", "")
@@ -163,16 +279,19 @@ class ProductViewSet(_AuditedMasterMixin, viewsets.ModelViewSet):
         return super().create(request, *args, **kwargs)
 
     def update(self, request, *args, **kwargs):
-        self._validate_uploaded_images(self._uploaded_images())
+        self._validate_uploaded_images(self._uploaded_images(), product=self.get_object())
         return super().update(request, *args, **kwargs)
 
     def _save_uploaded_images(self, product, replace=False):
-        files = self._uploaded_images()
-        if not files:
-            return
+        """New photos are added to the gallery. remove_image_ids deletes chosen ones; replace=True clears it first."""
+        removed = self._removed_image_ids()
         if replace:
             product.images.all().delete()
-        for file in files:
+        elif removed:
+            for image in product.images.filter(id__in=removed):
+                image.image.delete(save=False)
+                image.delete()
+        for file in self._uploaded_images():
             ProductImage.objects.create(product=product, image=file)
 
     def perform_create(self, serializer):
@@ -190,8 +309,30 @@ class ProductViewSet(_AuditedMasterMixin, viewsets.ModelViewSet):
         )
 
     def perform_update(self, serializer):
+        old_price = serializer.instance.base_selling_price_inr
+        was_active = serializer.instance.is_active
         obj = serializer.save()
-        self._save_uploaded_images(obj, replace=True)
+        self._save_uploaded_images(obj)
+        details = None
+        if obj.base_selling_price_inr != old_price:
+            ProductPriceChange.objects.create(
+                product=obj,
+                old_price_inr=old_price,
+                new_price_inr=obj.base_selling_price_inr,
+                changed_by=self.request.user,
+            )
+            details = {"old_price_inr": str(old_price), "new_price_inr": str(obj.base_selling_price_inr)}
+            if not user_has_any_role(self.request.user, [ROLE_OWNER]):
+                who = self.request.user.get_full_name() or self.request.user.username
+                notify_role(
+                    role_name=ROLE_OWNER,
+                    title=f"Price changed: {obj.code}",
+                    message=f"{who} changed {obj.name} from ₹{old_price:,.2f} to ₹{obj.base_selling_price_inr:,.2f}.",
+                    link_path="/sales/products",
+                    entity_type="Product",
+                    entity_id=obj.id,
+                    is_demo=False,
+                )
         log_audit(
             actor=self.request.user,
             module="masters",
@@ -199,7 +340,9 @@ class ProductViewSet(_AuditedMasterMixin, viewsets.ModelViewSet):
             entity_id=obj.id,
             entity_label=f"{obj.code} — {obj.name}",
             action="UPDATE_PRODUCT",
+            previous_state="Active" if was_active else "Inactive",
             new_state="Active" if obj.is_active else "Inactive",
+            details=details,
             is_demo=False,
         )
 

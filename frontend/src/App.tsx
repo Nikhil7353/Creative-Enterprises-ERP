@@ -18,10 +18,12 @@ import { SalesLogsPage } from './modules/sales/SalesLogsPage';
 import { SalesPaymentsPage } from './modules/sales/SalesPaymentsPage';
 import { SalesTasksPage } from './modules/sales/SalesTasksPage';
 import { SalesQuotationsPage } from './modules/sales/SalesQuotationsPage';
+import { QuotationPrintPage } from './modules/sales/QuotationPrintPage';
 import { AdminOverviewPage } from './modules/admin/AdminOverviewPage';
 import { AdminApprovalsPage } from './modules/admin/AdminApprovalsPage';
 import { AdminUsersPage } from './modules/admin/AdminUsersPage';
 import { AdminIndiaMartPage } from './modules/admin/AdminIndiaMartPage';
+import { AdminReceivablesPage } from './modules/admin/AdminReceivablesPage';
 import { DepartmentComingSoonPage } from './modules/admin/DepartmentComingSoonPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -52,6 +54,16 @@ export default function App() {
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route
+              path="/sales/quotations/:id/print"
+              element={
+                <ProtectedRoute>
+                  <RequireRole roles={['Sales', 'Owner']}>
+                    <QuotationPrintPage />
+                  </RequireRole>
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/"
               element={
                 <ProtectedRoute>
@@ -77,6 +89,14 @@ export default function App() {
                 element={
                   <RequireRole roles={['Owner']}>
                     <AdminApprovalsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="admin/receivables"
+                element={
+                  <RequireRole roles={['Owner']}>
+                    <AdminReceivablesPage />
                   </RequireRole>
                 }
               />

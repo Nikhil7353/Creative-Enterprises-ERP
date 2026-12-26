@@ -21,9 +21,10 @@ import {
   ErrorBanner,
   LoadingState,
   Modal,
-  PageHeader,
+  AdminHead,
+  MetricStrip,
+  SegTabs,
   SelectDropdown,
-  StatCard,
 } from '../../components/ui';
 import type {
   IndiaMartEnquiryRow,
@@ -226,67 +227,41 @@ export function AdminIndiaMartPage() {
   const live = Boolean(s && !s.test_mode);
 
   return (
-    <div className="im-page">
-      <PageHeader
+    <div className="ad-page im-page">
+      <AdminHead
         title="IndiaMART leads"
-        subtitle="Every enquiry from IndiaMART, who it went to, and whether they've called yet"
-        icon={PlugZap}
+        meta={s ? <><span className={`ad-dot ${live ? 'good' : 'warn'}`} aria-hidden="true" />{live ? 'Live' : 'Test data'}</> : undefined}
+        subtitle="Every IndiaMART enquiry, who it went to, and whether they have called yet"
         actions={
-          <>
-            {s && (
-              <span className={`im-mode ${live ? 'live' : 'test'}`}>
-                {live ? 'Live' : 'Test data'}
-              </span>
-            )}
-            <button type="button" className="btn btn-primary" onClick={syncNow} disabled={syncing || (live && !s?.has_key)}>
-              <RefreshCw size={15} className={syncing ? 'spin' : ''} />
-              <span>{syncing ? 'Syncing…' : live ? 'Sync now' : 'Add test enquiries'}</span>
-            </button>
-          </>
+          <button type="button" className="btn btn-primary" onClick={syncNow} disabled={syncing || (live && !s?.has_key)}>
+            <RefreshCw size={15} className={syncing ? 'spin' : ''} />
+            <span>{syncing ? 'Syncing…' : live ? 'Sync now' : 'Add test enquiries'}</span>
+          </button>
         }
       />
       {error && <ErrorBanner message={error} onRetry={load} />}
 
-      <div className="owner-kpis">
-        <StatCard label="New today" value={summary?.today ?? 0} sub={`${summary?.this_month ?? 0} this month`} icon={PlugZap} tone="blue" />
-        <StatCard
-          label="Waiting for a call"
-          value={summary?.waiting ?? 0}
-          sub={`Within the ${hours} h window`}
-          icon={Clock}
-          tone={summary?.waiting ? 'orange' : 'green'}
-          onClick={() => setTab('waiting')}
-        />
-        <StatCard
-          label="Overdue"
-          value={summary?.overdue ?? 0}
-          sub={summary?.overdue ? `Not called after ${hours} h` : 'Nothing late'}
-          icon={AlarmClock}
-          tone={summary?.overdue ? 'red' : 'green'}
-          onClick={() => setTab('overdue')}
-        />
-        <StatCard
-          label="Average first call"
-          value={summary?.avg_response_minutes != null ? minutesText(summary.avg_response_minutes) : '—'}
-          sub={`${summary?.contacted_this_month ?? 0} called this month`}
-          icon={PhoneCall}
-          tone="slate"
-        />
-      </div>
+      <MetricStrip
+        label="IndiaMART summary"
+        items={[
+          { label: 'New today', value: summary?.today ?? 0, sub: `${summary?.this_month ?? 0} this month`, onClick: () => setTab('all'), active: tab === 'all' },
+          { label: 'Waiting for a call', value: summary?.waiting ?? 0, sub: `Inside the ${hours} h window`, tone: summary?.waiting ? 'warn' : 'good', onClick: () => setTab('waiting'), active: tab === 'waiting' },
+          { label: 'Overdue', value: summary?.overdue ?? 0, sub: summary?.overdue ? `Not called after ${hours} h` : 'Nothing late', tone: summary?.overdue ? 'bad' : 'good', onClick: () => setTab('overdue'), active: tab === 'overdue' },
+          { label: 'Average first call', value: summary?.avg_response_minutes != null ? minutesText(summary.avg_response_minutes) : '—', sub: `${summary?.contacted_this_month ?? 0} called this month` },
+        ]}
+      />
 
       <div className="im-layout">
         <section className="im-main">
           <div className="im-toolbar">
-            <div className="approval-tabs im-tabs" role="tablist" aria-label="Enquiry status">
-              {TABS.map((t) => (
-                <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={tab === t.key ? 'active' : ''} onClick={() => setTab(t.key)}>
-                  {t.label}
-                  {counts[t.key] > 0 && <span className={`approval-tab-count ${t.key === 'overdue' ? 'late' : ''}`}>{counts[t.key]}</span>}
-                </button>
-              ))}
-            </div>
+            <SegTabs<Tab>
+              label="Enquiry status"
+              value={tab}
+              onChange={setTab}
+              tabs={TABS.map((t) => ({ key: t.key, label: t.label, count: counts[t.key], tone: t.key === 'overdue' ? 'late' : '' }))}
+            />
             <div className="im-filters">
-              <label className="im-search">
+              <label className="ad-search">
                 <Search size={14} aria-hidden="true" />
                 <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buyer, phone, product, lead…" aria-label="Search enquiries" />
               </label>

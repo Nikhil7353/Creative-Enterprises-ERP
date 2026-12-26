@@ -1,27 +1,34 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Bookmark,
+  Check,
   CheckSquare,
+  ChevronRight,
   Edit2,
+  Eye,
   FileText,
   Kanban,
   List,
   MapPin,
   Megaphone,
   MessageSquare,
+  MoreVertical,
   PhoneCall,
   Plus,
+  RotateCcw,
   Send,
+  X,
 } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import {
   CustomDatePicker,
-  DataTable,
   DetailDrawer,
-  EntityAvatar,
+  EmptyState,
   ErrorBanner,
   FilterBar,
   LoadingState,
@@ -29,10 +36,7 @@ import {
   PageHeader,
   ProgressMeter,
   SelectDropdown,
-  StatCard,
-  StatusBadge,
   TabPills,
-  TimingBadge,
   ViewToggle,
 } from '../../components/ui';
 import type {
@@ -45,26 +49,78 @@ import type {
   TaskType,
   UserSummary,
 } from '../../types/erp';
+import { formatDate, localToday, OwnerInitials, useNarrowScreen } from './leadUi';
 
 const TASK_STATUSES: TaskStatus[] = ['Backlog', 'To Do', 'In Progress', 'In Review', 'Done'];
 const TASK_TYPES: TaskType[] = ['Task', 'Campaign', 'Proposal', 'Site Visit', 'Client Issue', 'Follow-up'];
 const TASK_PRIORITIES: TaskPriority[] = ['Low', 'Medium', 'High', 'Critical'];
+const STATUS_HINT: Record<TaskStatus, string> = {
+  Backlog: 'Not planned yet',
+  'To Do': 'Ready to start',
+  'In Progress': 'Being worked on',
+  'In Review': 'Waiting for a check',
+  Done: 'Finished',
+};
 
-function IssueTypeIcon({ type }: { type: TaskType }) {
+function statusSlug(status: TaskStatus) {
+  return status.toLowerCase().replace(/[^a-z]+/g, '-');
+}
+
+function IssueTypeIcon({ type, size = 14 }: { type: TaskType; size?: number }) {
   switch (type) {
     case 'Campaign':
-      return <Megaphone size={14} color="#7c3aed" />;
+      return <Megaphone size={size} color="#7c3aed" aria-hidden="true" />;
     case 'Proposal':
-      return <FileText size={14} color="#1d4ed8" />;
+      return <FileText size={size} color="#1d4ed8" aria-hidden="true" />;
     case 'Site Visit':
-      return <MapPin size={14} color="#0f766e" />;
+      return <MapPin size={size} color="#0f766e" aria-hidden="true" />;
     case 'Client Issue':
-      return <AlertCircle size={14} color="#b91c1c" />;
+      return <AlertCircle size={size} color="#b91c1c" aria-hidden="true" />;
     case 'Follow-up':
-      return <PhoneCall size={14} color="#c2410c" />;
+      return <PhoneCall size={size} color="#c2410c" aria-hidden="true" />;
     default:
-      return <Bookmark size={14} color="#1d4ed8" />;
+      return <Bookmark size={size} color="#1d4ed8" aria-hidden="true" />;
   }
+}
+
+function PriorityPill({ priority }: { priority: TaskPriority }) {
+  return <span className={`task-priority task-priority-${priority.toLowerCase()}`}>{priority}</span>;
+}
+
+/** YYYY-MM-DD plus n calendar days. */
+function addDays(iso: string, n: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return iso;
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + n)).toISOString().slice(0, 10);
+}
+
+function plural(n: number, word: string) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+function labelList(labels: string) {
+  return (labels || '').split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+function FieldError({ message }: { message?: string }) {
+  return message ? <span className="field-error" role="alert">{message}</span> : null;
+}
+
+const isOverdue = (t: SalesTaskItem) => t.status !== 'Done' && t.timing_state === 'Overdue';
+
+/** Short due text for cards and rows. */
+function dueInfo(t: SalesTaskItem): { text: string; tone: 'over' | 'today' | 'later' | 'done' | 'none' } {
+  if (t.status === 'Done') {
+    return { text: t.completed_at ? `Done ${formatDate(t.completed_at.slice(0, 10))}` : 'Done', tone: 'done' };
+  }
+  if (!t.due_date) return { text: 'No due date', tone: 'none' };
+  const d = t.delta_days;
+  if (isOverdue(t) || (d !== null && d < 0)) {
+    return { text: d !== null && d < 0 ? `${plural(-d, 'day')} late` : 'Overdue', tone: 'over' };
+  }
+  if (d === 0) return { text: 'Due today', tone: 'today' };
+  if (d === 1) return { text: 'Due tomorrow', tone: 'later' };
+  return { text: `Due ${formatDate(t.due_date)}`, tone: 'later' };
 }
 
 const emptyTaskForm = {
@@ -81,9 +137,16 @@ const emptyTaskForm = {
   assignee: '',
 };
 
+type MenuKey = 'open' | 'edit' | `move:${TaskStatus}`;
+
 export function SalesTasksPage() {
   const { user } = useAuth();
   const { showSuccess, showError } = useToast();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isNarrow = useNarrowScreen(720);
+  const isOwner = Boolean(user?.roles.includes('Owner'));
+  const today = localToday();
 
   const [tasks, setTasks] = useState<SalesTaskItem[]>([]);
   const [leads, setLeads] = useState<LeadItem[]>([]);
@@ -96,6 +159,7 @@ export function SalesTasksPage() {
   const [scopeTab, setScopeTab] = useState<'ALL' | 'MINE'>('ALL');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [priorityFilter, setPriorityFilter] = useState<string>('ALL');
+  const [overdueOnly, setOverdueOnly] = useState(false);
   const [search, setSearch] = useState('');
 
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null);
@@ -109,7 +173,34 @@ export function SalesTasksPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<SalesTaskItem | null>(null);
   const [form, setForm] = useState({ ...emptyTaskForm });
+  const [titleError, setTitleError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const [menu, setMenu] = useState<{ task: SalesTaskItem; top: number; left: number } | null>(null);
+
+  const showBoard = viewMode === 'BOARD' && !isNarrow;
+
+  useEffect(() => {
+    if (!menu) return undefined;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('[data-task-action-surface]')) return;
+      setMenu(null);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenu(null);
+    };
+    const closeOnViewportChange = () => setMenu(null);
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    window.addEventListener('resize', closeOnViewportChange);
+    window.addEventListener('scroll', closeOnViewportChange, true);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+      window.removeEventListener('resize', closeOnViewportChange);
+      window.removeEventListener('scroll', closeOnViewportChange, true);
+    };
+  }, [menu]);
 
   const loadData = async () => {
     setLoading(true);
@@ -129,7 +220,7 @@ export function SalesTasksPage() {
         setSelectedTask(tsks.find((t) => t.id === selectedTask.id) || null);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load tasks board.');
+      setError(err instanceof Error ? err.message : 'Failed to load tasks.');
     } finally {
       setLoading(false);
     }
@@ -139,17 +230,32 @@ export function SalesTasksPage() {
     loadData();
   }, []);
 
+  // Opened from a link such as the Activity page: ?task=<id> opens that task.
+  useEffect(() => {
+    const id = searchParams.get('task');
+    if (!id || loading) return;
+    const match = tasks.find((item) => String(item.id) === id);
+    if (match) setSelectedTask(match);
+    else showError('That task is not in your list.');
+    const next = new URLSearchParams(searchParams);
+    next.delete('task');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, loading]);
+
   function openCreate(defaultStatus: TaskStatus = 'To Do') {
+    setMenu(null);
     setEditingTask(null);
     setForm({
       ...emptyTaskForm,
       status: defaultStatus,
       assignee: user ? String(user.id) : '',
     });
+    setTitleError('');
     setModalOpen(true);
   }
 
   function openEdit(t: SalesTaskItem) {
+    setMenu(null);
     setEditingTask(t);
     setForm({
       title: t.title,
@@ -164,11 +270,16 @@ export function SalesTasksPage() {
       company: t.company ? String(t.company) : '',
       assignee: t.assignee ? String(t.assignee) : '',
     });
+    setTitleError('');
     setModalOpen(true);
   }
 
   async function handleSaveTask(e: React.FormEvent) {
     e.preventDefault();
+    if (!form.title.trim()) {
+      setTitleError('Write what needs to be done, e.g. "Send revised price to Sahyadri".');
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -190,7 +301,8 @@ export function SalesTasksPage() {
         setSelectedTask(updated);
       } else {
         const created = await api.post<SalesTaskItem>('/sales/crm/tasks/', payload);
-        showSuccess(`Task ${created.task_key} created.`);
+        const who = created.assignee && created.assignee !== user?.id ? ` and given to ${created.assignee_name}` : '';
+        showSuccess(`Task ${created.task_key} created${who}.`);
       }
       setModalOpen(false);
       await loadData();
@@ -202,10 +314,11 @@ export function SalesTasksPage() {
   }
 
   async function handleMoveStatus(taskId: number, targetStatus: TaskStatus) {
+    setMenu(null);
     const existing = tasks.find((t) => t.id === taskId);
     if (!existing || existing.status === targetStatus) return;
 
-    // Optimistic update for snappy Jira drag-and-drop feel
+    // Move the card straight away; the server answer replaces it.
     setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: targetStatus } : t)));
     if (selectedTask?.id === taskId) {
       setSelectedTask({ ...selectedTask, status: targetStatus });
@@ -216,26 +329,35 @@ export function SalesTasksPage() {
       });
       setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
       if (selectedTask?.id === taskId) setSelectedTask(updated);
-      showSuccess(`${updated.task_key} moved to ${targetStatus}.`);
+      showSuccess(targetStatus === 'Done' ? `${updated.task_key} marked done.` : `${updated.task_key} moved to ${targetStatus}.`);
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Unable to move task.');
       await loadData();
     }
   }
 
-  async function handleToggleChecklistItem(task: SalesTaskItem, itemId: string) {
-    const nextList: TaskChecklistItem[] = (task.checklist || []).map((it) =>
-      it.id === itemId ? { ...it, done: !it.done } : it
-    );
+  async function saveChecklist(task: SalesTaskItem, nextList: TaskChecklistItem[], failMessage: string) {
     try {
       const updated = await api.post<SalesTaskItem>(`/sales/crm/tasks/${task.id}/update_checklist/`, {
         checklist: nextList,
       });
       setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
       setSelectedTask(updated);
+      return true;
     } catch (err) {
-      showError(err instanceof Error ? err.message : 'Unable to update subtask.');
+      showError(err instanceof Error ? err.message : failMessage);
+      return false;
     }
+  }
+
+  async function handleToggleChecklistItem(task: SalesTaskItem, itemId: string) {
+    const nextList = (task.checklist || []).map((it) => (it.id === itemId ? { ...it, done: !it.done } : it));
+    await saveChecklist(task, nextList, 'Unable to update the checklist.');
+  }
+
+  async function handleRemoveChecklistItem(task: SalesTaskItem, itemId: string) {
+    const nextList = (task.checklist || []).filter((it) => it.id !== itemId);
+    await saveChecklist(task, nextList, 'Unable to remove the step.');
   }
 
   async function handleAddSubtask(e: React.FormEvent) {
@@ -245,16 +367,7 @@ export function SalesTasksPage() {
       ...(selectedTask.checklist || []),
       { id: `sub-${Date.now()}`, text: newSubtaskText.trim(), done: false },
     ];
-    try {
-      const updated = await api.post<SalesTaskItem>(`/sales/crm/tasks/${selectedTask.id}/update_checklist/`, {
-        checklist: nextList,
-      });
-      setTasks((prev) => prev.map((t) => (t.id === selectedTask.id ? updated : t)));
-      setSelectedTask(updated);
-      setNewSubtaskText('');
-    } catch (err) {
-      showError(err instanceof Error ? err.message : 'Unable to add subtask.');
-    }
+    if (await saveChecklist(selectedTask, nextList, 'Unable to add the step.')) setNewSubtaskText('');
   }
 
   async function handleAddComment(e: React.FormEvent) {
@@ -275,14 +388,16 @@ export function SalesTasksPage() {
     }
   }
 
-  const filtered = tasks.filter((t) => {
+  /* ---------- filtering ---------- */
 
+  const filtered = tasks.filter((t) => {
     if (scopeTab === 'MINE' && user && t.assignee !== user.id) return false;
     if (typeFilter !== 'ALL' && t.task_type !== typeFilter) return false;
     if (priorityFilter !== 'ALL' && t.priority !== priorityFilter) return false;
+    if (overdueOnly && !isOverdue(t)) return false;
     if (search.trim()) {
-      const q = search.toLowerCase();
-      const hay = `${t.task_key} ${t.title} ${t.labels} ${t.company_name} ${t.lead_code} ${t.assignee_name}`.toLowerCase();
+      const q = search.trim().toLowerCase();
+      const hay = `${t.task_key} ${t.title} ${t.labels} ${t.company_name} ${t.lead_code} ${t.lead_title} ${t.assignee_name} ${t.description}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -290,66 +405,219 @@ export function SalesTasksPage() {
 
   const openCount = tasks.filter((t) => t.status !== 'Done').length;
   const inProgressCount = tasks.filter((t) => t.status === 'In Progress').length;
-  const overdueCount = tasks.filter((t) => t.status !== 'Done' && t.timing_state === 'Overdue').length;
-  const doneCount = tasks.filter((t) => t.status === 'Done').length;
+  const overdueCount = tasks.filter(isOverdue).length;
+  const assigneeIds = new Set(tasks.map((t) => t.assignee).filter((id) => id !== null));
+  const showAssignee = isOwner || assigneeIds.size > 1 || tasks.some((t) => t.assignee !== user?.id);
+
+  // List order: overdue first, then by due date (no date last), finished at the bottom.
+  const listRows = [...filtered].sort((a, b) => {
+    const ad = a.status === 'Done' ? 1 : 0;
+    const bd = b.status === 'Done' ? 1 : 0;
+    if (ad !== bd) return ad - bd;
+    return (a.due_date || '9999').localeCompare(b.due_date || '9999');
+  });
+
+  /* ---------- ⋮ menu ---------- */
+
+  function toggleMenu(event: React.MouseEvent<HTMLButtonElement>, task: SalesTaskItem) {
+    event.stopPropagation();
+    if (menu?.task.id === task.id) {
+      setMenu(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const width = 232;
+    const height = 330;
+    setMenu({
+      task,
+      top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8)),
+      left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
+    });
+  }
+
+  function runMenuAction(key: MenuKey, task: SalesTaskItem) {
+    setMenu(null);
+    if (key === 'open') setSelectedTask(task);
+    else if (key === 'edit') openEdit(task);
+    else void handleMoveStatus(task.id, key.slice(5) as TaskStatus);
+  }
+
+  function renderMenuTrigger(task: SalesTaskItem, className = 'lead-card-menu') {
+    return (
+      <button
+        type="button"
+        className={className}
+        aria-label={`More actions for ${task.task_key}`}
+        aria-haspopup="menu"
+        aria-expanded={menu?.task.id === task.id}
+        data-task-action-surface
+        draggable={false}
+        onClick={(event) => toggleMenu(event, task)}
+      >
+        <MoreVertical size={16} />
+      </button>
+    );
+  }
+
+  /* ---------- pieces ---------- */
+
+  function nextStep(t: SalesTaskItem): { label: string; status: TaskStatus; icon: React.ReactNode } {
+    if (t.status === 'Done') return { label: 'Reopen', status: 'To Do', icon: <RotateCcw size={14} /> };
+    if (t.status === 'Backlog' || t.status === 'To Do') return { label: 'Start work', status: 'In Progress', icon: <ArrowRight size={14} /> };
+    return { label: 'Mark done', status: 'Done', icon: <Check size={14} /> };
+  }
+
+  function renderDue(t: SalesTaskItem) {
+    const due = dueInfo(t);
+    if (due.tone === 'none') return null;
+    return <span className={`task-due tone-${due.tone}`}>{due.text}</span>;
+  }
+
+  function renderLink(t: SalesTaskItem) {
+    const parts = [t.lead_code, t.company_name || t.lead_title].filter(Boolean);
+    return parts.length ? <div className="task-link-line">{parts.join(' · ')}</div> : null;
+  }
+
+  function renderCard(t: SalesTaskItem, draggableCard: boolean) {
+    const checks = t.checklist || [];
+    const doneChecks = checks.filter((c) => c.done).length;
+    const labels = labelList(t.labels);
+    return (
+      <div
+        key={t.id}
+        className={`kanban-card task-card${isOverdue(t) ? ' is-overdue' : ''}${t.status === 'Done' ? ' is-done' : ''}`}
+        draggable={draggableCard}
+        role="button"
+        tabIndex={0}
+        onDragStart={() => setDraggedTaskId(t.id)}
+        onDragEnd={() => {
+          setDraggedTaskId(null);
+          setDragOverCol(null);
+        }}
+        onClick={() => setSelectedTask(t)}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            setSelectedTask(t);
+          }
+        }}
+      >
+        <div className="task-card-top">
+          <span className="task-key" title={t.task_type}>
+            <IssueTypeIcon type={t.task_type} />
+            <span>{t.task_key}</span>
+          </span>
+          <PriorityPill priority={t.priority} />
+          {renderMenuTrigger(t)}
+        </div>
+        <div className="task-card-title">{t.title}</div>
+        {renderLink(t)}
+        {labels.length > 0 && (
+          <div className="task-labels">
+            {labels.slice(0, 2).map((lb) => <span key={lb} className="task-label">{lb}</span>)}
+            {labels.length > 2 && <span className="task-label task-label-more">+{labels.length - 2}</span>}
+          </div>
+        )}
+        <div className="task-card-foot">
+          {renderDue(t)}
+          {checks.length > 0 && (
+            <span className={`task-meta${doneChecks === checks.length ? ' is-complete' : ''}`} title="Checklist steps done">
+              <CheckSquare size={12} aria-hidden="true" /> {doneChecks}/{checks.length}
+            </span>
+          )}
+          {t.comments.length > 0 && (
+            <span className="task-meta" title="Comments">
+              <MessageSquare size={12} aria-hidden="true" /> {t.comments.length}
+            </span>
+          )}
+          {showAssignee && (
+            <span className="task-assignee" title={t.assignee_name ? `Assigned to ${t.assignee_name}` : 'Unassigned'}>
+              {t.assignee_name ? <OwnerInitials name={t.assignee_name} /> : <span className="task-unassigned">?</span>}
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------- form options ---------- */
+
+  const assigneeOptions = [
+    { value: '', label: 'Nobody yet' },
+    ...users.map((u) => ({ value: String(u.id), label: u.id === user?.id ? `${u.full_name} (me)` : u.full_name, badge: u.primary_role })),
+  ];
+  const leadOptions = [
+    { value: '', label: 'No lead' },
+    ...leads.map((l) => ({ value: String(l.id), label: `${l.lead_code} · ${l.title}`, subtext: [l.company_display_name, l.stage].filter(Boolean).join(' · ') })),
+  ];
+  const companyOptions = [
+    { value: '', label: 'No company' },
+    ...companies.map((c) => ({ value: String(c.id), label: c.name, badge: c.company_type })),
+  ];
+  const moreDetailsUsed = Boolean(form.labels.trim()) || form.story_points !== '2' || form.status !== 'To Do';
+
+  const sel = selectedTask;
+  const selChecks = sel?.checklist || [];
+  const selDone = selChecks.filter((c) => c.done).length;
+  const selDue = sel ? dueInfo(sel) : null;
+  const selNext = sel ? nextStep(sel) : null;
 
   return (
     <div>
       <PageHeader
-        title="Tasks Board (Sprint & Issue Tracker)"
+        title="Tasks"
+        meta={
+          !loading && (
+            <span className="lead-summary">
+              <strong>{openCount} open</strong>
+              {' · '}{inProgressCount} in progress
+              {overdueCount > 0 && (
+                <>
+                  {' · '}
+                  <button type="button" className="lead-summary-overdue" aria-pressed={overdueOnly} onClick={() => setOverdueOnly((v) => !v)}>
+                    {overdueCount} overdue
+                  </button>
+                </>
+              )}
+            </span>
+          )
+        }
         actions={
           <button type="button" className="btn btn-primary" onClick={() => openCreate('To Do')}>
             <Plus size={16} />
-            <span>Create Task</span>
+            <span>New task</span>
           </button>
         }
       />
 
       {error && <ErrorBanner message={error} onRetry={loadData} />}
 
-      <div className="kpi-grid">
-        <StatCard label="Open Tasks" value={openCount} sub={`${tasks.length} total issues`} icon={Kanban} tone="blue" />
-        <StatCard label="In Progress" value={inProgressCount} sub="Active work right now" icon={CheckSquare} tone="orange" />
-        <StatCard
-          label="Overdue Tasks"
-          value={overdueCount}
-          sub={overdueCount > 0 ? 'Past target due date' : 'All on schedule'}
-          icon={AlertCircle}
-          alert={overdueCount > 0}
-          tone="red"
-        />
-        <StatCard label="Completed (Done)" value={doneCount} sub="Finished sprint items" icon={Bookmark} tone="green" />
-      </div>
-
       <TabPills
-        ariaLabel="Task Ownership"
+        ariaLabel="Whose tasks"
         active={scopeTab}
         onChange={setScopeTab}
         items={[
-          { key: 'ALL', label: 'All Board Tasks', count: tasks.length },
-          {
-            key: 'MINE',
-            label: 'Assigned to Me',
-            count: user ? tasks.filter((t) => t.assignee === user.id).length : 0,
-          },
+          { key: 'ALL', label: 'All tasks', count: tasks.length },
+          { key: 'MINE', label: 'Assigned to me', count: user ? tasks.filter((t) => t.assignee === user.id).length : 0 },
         ]}
       />
 
       <FilterBar
         search={search}
         onSearchChange={setSearch}
-        searchPlaceholder="Search TSK key, title, label, company..."
+        searchPlaceholder="Search task, TSK number, label, lead, company…"
         filters={
           <>
             <SelectDropdown
-              ariaLabel="Issue type"
+              ariaLabel="Task type"
               icon={Bookmark}
               value={typeFilter}
               defaultValue="ALL"
+              searchable={false}
               minWidth={150}
               onChange={setTypeFilter}
               options={[
-                { value: 'ALL', label: 'All Types' },
+                { value: 'ALL', label: 'All types' },
                 ...TASK_TYPES.map((tp) => ({ value: tp, label: tp })),
               ]}
             />
@@ -358,46 +626,49 @@ export function SalesTasksPage() {
               icon={AlertCircle}
               value={priorityFilter}
               defaultValue="ALL"
+              searchable={false}
               minWidth={155}
               onChange={setPriorityFilter}
               options={[
-                { value: 'ALL', label: 'All Priorities' },
+                { value: 'ALL', label: 'All priorities' },
                 ...TASK_PRIORITIES.map((pr) => ({ value: pr, label: pr })),
               ]}
             />
+            {overdueOnly && (
+              <button type="button" className="lead-quick-chip lead-quick-overdue active" onClick={() => setOverdueOnly(false)}>
+                Overdue only <X size={12} aria-hidden="true" />
+              </button>
+            )}
           </>
         }
         rightSlot={
           <>
-            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>{filtered.length} tasks</span>
-            <ViewToggle
-              value={viewMode}
-              onChange={setViewMode}
-              options={[
-                { value: 'BOARD', label: 'Board', icon: <Kanban size={14} /> },
-                { value: 'LIST', label: 'List', icon: <List size={14} /> },
-              ]}
-            />
+            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>{plural(filtered.length, 'task')}</span>
+            {!isNarrow && (
+              <ViewToggle
+                value={viewMode}
+                onChange={setViewMode}
+                options={[
+                  { value: 'BOARD', label: 'Board', icon: <Kanban size={14} /> },
+                  { value: 'LIST', label: 'List', icon: <List size={14} /> },
+                ]}
+              />
+            )}
           </>
         }
       />
 
       {loading ? (
-        <LoadingState label="Loading Jira tasks board..." />
-      ) : viewMode === 'BOARD' ? (
-        <div className="kanban-grid">
+        <LoadingState label="Loading tasks…" />
+      ) : showBoard ? (
+        <div className="kanban-grid task-board">
           {TASK_STATUSES.map((colStatus) => {
             const colTasks = filtered.filter((t) => t.status === colStatus);
-            const totalPts = colTasks.reduce((acc, r) => acc + (r.story_points || 0), 0);
             const isOver = dragOverCol === colStatus;
             return (
               <div
                 key={colStatus}
-                className="kanban-col"
-                style={{
-                  borderColor: isOver ? '#1d4ed8' : undefined,
-                  backgroundColor: isOver ? '#eff6ff' : undefined,
-                }}
+                className={`kanban-col task-col status-${statusSlug(colStatus)}${isOver ? ' is-drop-target' : ''}`}
                 onDragOver={(e) => {
                   e.preventDefault();
                   if (dragOverCol !== colStatus) setDragOverCol(colStatus);
@@ -412,342 +683,260 @@ export function SalesTasksPage() {
                   }
                 }}
               >
-                <div className="kanban-col-header">
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 13, color: '#0f172a' }}>
-                      {colStatus} <span className="muted">({colTasks.length})</span>
-                    </div>
-                    <div style={{ fontSize: 11, color: '#64748b' }}>{totalPts} pts</div>
+                <div className="kanban-col-header task-col-header">
+                  <div className="task-col-id">
+                    <span className="task-col-name">{colStatus}</span>
+                    <span className="task-col-count">{colTasks.length}</span>
                   </div>
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="lead-col-fold"
                     onClick={() => openCreate(colStatus)}
-                    title={`Add task in ${colStatus}`}
+                    aria-label={`New task in ${colStatus}`}
+                    title={`New task in ${colStatus}`}
                   >
-                    <Plus size={13} />
+                    <Plus size={14} />
                   </button>
                 </div>
 
                 <div className="kanban-col-body">
                   {colTasks.length === 0 ? (
-                    <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: '#94a3b8' }}>
-                      Drop tasks here
+                    <div className="lead-col-empty">
+                      {STATUS_HINT[colStatus]}
+                      <br />
+                      <span className="task-col-drop">Drag a card here</span>
                     </div>
                   ) : (
-                    colTasks.map((t) => {
-                      const checks = t.checklist || [];
-                      const doneChecks = checks.filter((c) => c.done).length;
-                      const labelList = (t.labels || '')
-                        .split(',')
-                        .map((s) => s.trim())
-                        .filter(Boolean);
-
-                      return (
-                        <div
-                          key={t.id}
-                          className="kanban-card"
-                          draggable
-                          onDragStart={() => setDraggedTaskId(t.id)}
-                          onDragEnd={() => {
-                            setDraggedTaskId(null);
-                            setDragOverCol(null);
-                          }}
-                          onClick={() => setSelectedTask(t)}
-                        >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 700, color: '#475569' }}>
-                              <IssueTypeIcon type={t.task_type} />
-                              <span>{t.task_key}</span>
-                            </span>
-                            <StatusBadge status={t.priority} />
-                          </div>
-
-                          <div style={{ fontWeight: 600, fontSize: 13, color: '#0f172a', marginTop: 6, lineHeight: 1.35 }}>
-                            {t.title}
-                          </div>
-
-                          {labelList.length > 0 && (
-                            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 7 }}>
-                              {labelList.slice(0, 3).map((lb) => (
-                                <span key={lb} className="badge badge-slate" style={{ fontSize: 10 }}>
-                                  {lb}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-
-                          {(t.company_name || t.lead_code) && (
-                            <div style={{ fontSize: 11, color: '#475569', marginTop: 6 }}>
-                              {t.lead_code ? `${t.lead_code}` : ''}
-                              {t.lead_code && t.company_name ? ' · ' : ''}
-                              {t.company_name}
-                            </div>
-                          )}
-
-                          <div
-                            style={{
-                              marginTop: 10,
-                              paddingTop: 8,
-                              borderTop: '1px solid #f1f5f9',
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              gap: 6,
-                              fontSize: 11,
-                            }}
-                          >
-                            <div className="row-actions" style={{ gap: 6 }}>
-                              {checks.length > 0 && (
-                                <span className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                                  <CheckSquare size={12} /> {doneChecks}/{checks.length}
-                                </span>
-                              )}
-                              {t.comments.length > 0 && (
-                                <span className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                                  <MessageSquare size={12} /> {t.comments.length}
-                                </span>
-                              )}
-                              <span
-                                style={{
-                                  padding: '1px 6px',
-                                  borderRadius: 999,
-                                  backgroundColor: '#f1f5f9',
-                                  fontWeight: 700,
-                                  color: '#334155',
-                                }}
-                              >
-                                {t.story_points}p
-                              </span>
-                            </div>
-
-                            <div className="row-actions" style={{ gap: 6 }}>
-                              {t.due_date && (
-                                <span
-                                  style={{
-                                    color: t.status !== 'Done' && t.timing_state === 'Overdue' ? '#b91c1c' : '#64748b',
-                                    fontWeight: 600,
-                                  }}
-                                >
-                                  {t.due_date}
-                                </span>
-                              )}
-                              {t.assignee_name && <EntityAvatar name={t.assignee_name} />}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })
+                    colTasks.map((t) => renderCard(t, true))
                   )}
                 </div>
               </div>
             );
           })}
         </div>
-      ) : (
-        <DataTable<SalesTaskItem>
-          rows={filtered}
-          rowKey={(t) => t.id}
-          onRowClick={(t) => setSelectedTask(t)}
-          emptyTitle="No tasks found"
-          emptyDescription="Create a Sales & Marketing task or adjust your filters."
-          emptyAction={
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          title={tasks.length ? 'No tasks match these filters' : 'No tasks yet'}
+          description={tasks.length ? 'Try another tab, or clear the search and filters.' : 'Create a task for a quote to prepare, a visit to plan or anything else to get done.'}
+          action={
             <button type="button" className="btn btn-primary" onClick={() => openCreate('To Do')}>
               <Plus size={15} />
-              <span>Create Task</span>
+              <span>New task</span>
             </button>
           }
-          columns={[
-            {
-              key: 'key',
-              header: 'Key',
-              render: (t) => (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
-                  <IssueTypeIcon type={t.task_type} />
-                  <span>{t.task_key}</span>
-                </span>
-              ),
-            },
-            {
-              key: 'title',
-              header: 'Summary',
-              render: (t) => (
-                <div>
-                  <div style={{ fontWeight: 600 }}>{t.title}</div>
-                  {t.company_name && <div style={{ fontSize: 11, color: '#64748b' }}>{t.company_name}</div>}
-                </div>
-              ),
-            },
-            { key: 'status', header: 'Status', render: (t) => <StatusBadge status={t.status} /> },
-            { key: 'priority', header: 'Priority', render: (t) => <StatusBadge status={t.priority} /> },
-            {
-              key: 'due',
-              header: 'Due Date',
-              render: (t) =>
-                t.due_date ? (
-                  <TimingBadge timingState={t.timing_state} deltaDays={t.delta_days} />
-                ) : (
-                  <span className="muted">-</span>
-                ),
-            },
-            {
-              key: 'assignee',
-              header: 'Assignee',
-              render: (t) => (t.assignee_name ? <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><EntityAvatar name={t.assignee_name} /><span>{t.assignee_name}</span></div> : '-'),
-            },
-            { key: 'pts', header: 'Pts', align: 'right', render: (t) => <span className="num">{t.story_points}</span> },
-          ]}
         />
+      ) : isNarrow ? (
+        <div className="task-mobile-list">{listRows.map((t) => renderCard(t, false))}</div>
+      ) : (
+        <div className={`card task-list${showAssignee ? ' has-owner' : ''}`}>
+          <div className="task-row task-head" aria-hidden="true">
+            <span>Task</span>
+            <span>Status</span>
+            <span>Priority</span>
+            <span>Due</span>
+            {showAssignee && <span>Assigned to</span>}
+            <span />
+          </div>
+          {listRows.map((t) => {
+            const checks = t.checklist || [];
+            const due = dueInfo(t);
+            return (
+              <div
+                key={t.id}
+                className={`task-row${isOverdue(t) ? ' is-overdue' : ''}${t.status === 'Done' ? ' is-done' : ''}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => setSelectedTask(t)}
+                onKeyDown={(e) => {
+                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    setSelectedTask(t);
+                  }
+                }}
+              >
+                <div className="task-row-main">
+                  <span className="task-key"><IssueTypeIcon type={t.task_type} /><span>{t.task_key}</span></span>
+                  <div className="task-card-title">{t.title}</div>
+                  <div className="task-link-line">
+                    {[t.lead_code, t.company_name || t.lead_title, checks.length ? `${checks.filter((c) => c.done).length}/${checks.length} steps` : '', t.comments.length ? plural(t.comments.length, 'comment') : '']
+                      .filter(Boolean).join(' · ')}
+                  </div>
+                </div>
+                <span><span className={`task-status status-${statusSlug(t.status)}`}>{t.status}</span></span>
+                <span><PriorityPill priority={t.priority} /></span>
+                <span className="task-row-due">
+                  {t.due_date && t.status !== 'Done' && <span className="task-row-date">{formatDate(t.due_date)}</span>}
+                  {due.tone === 'none' && <span className="lead-empty">No date</span>}
+                  {(due.tone === 'over' || due.tone === 'today' || due.tone === 'done' || t.delta_days === 1) && (
+                    <span className={`task-due tone-${due.tone}`}>{due.text}</span>
+                  )}
+                </span>
+                {showAssignee && <span className="task-row-owner">{t.assignee_name || 'Unassigned'}</span>}
+                <span className="task-row-actions" onClick={(e) => e.stopPropagation()}>{renderMenuTrigger(t)}</span>
+              </div>
+            );
+          })}
+        </div>
       )}
 
-      {/* Jira Issue Detail Drawer */}
       <DetailDrawer
-        open={Boolean(selectedTask)}
-        onClose={() => setSelectedTask(null)}
-        title={selectedTask ? `${selectedTask.task_key} — ${selectedTask.title}` : ''}
-        subtitle={
-          selectedTask
-            ? `${selectedTask.task_type} · Reporter: ${selectedTask.reporter_name || 'System'}`
-            : ''
-        }
-        badge={
-          selectedTask ? (
-            <>
-              <StatusBadge status={selectedTask.status} />
-              <StatusBadge status={selectedTask.priority} />
-            </>
-          ) : null
-        }
+        open={Boolean(sel)}
+        onClose={() => { if (!menu) setSelectedTask(null); }}
+        title={sel?.title || ''}
+        subtitle={sel ? [sel.task_key, sel.task_type, sel.reporter_name && `Created by ${sel.reporter_name}`].filter(Boolean).join(' · ') : ''}
+        badge={sel ? <PriorityPill priority={sel.priority} /> : null}
         footer={
-          selectedTask ? (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => openEdit(selectedTask)}>
-              <Edit2 size={14} />
-              <span>Edit Issue</span>
-            </button>
+          sel && selNext ? (
+            <div className="lead-drawer-footer">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => openEdit(sel)}>
+                <Edit2 size={14} />
+                <span>Edit task</span>
+              </button>
+              <button type="button" className="btn btn-primary btn-sm lead-drawer-primary" onClick={() => handleMoveStatus(sel.id, selNext.status)}>
+                {selNext.icon}
+                <span>{selNext.label}</span>
+              </button>
+              {renderMenuTrigger(sel, 'btn btn-secondary btn-sm lead-drawer-more')}
+            </div>
           ) : null
         }
       >
-        {selectedTask && (
+        {sel && selDue && (
           <>
-            {/* Status Switcher */}
-            <div className="card" style={{ padding: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <span style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>Workflow Status</span>
-              <SelectDropdown
-                ariaLabel="Workflow Status"
-                value={selectedTask.status}
-                highlightWhenSet={false}
-                minWidth={185}
-                onChange={(val) => handleMoveStatus(selectedTask.id, val as TaskStatus)}
-                options={TASK_STATUSES.map((st) => ({ value: st, label: st }))}
-              />
+            <div className="task-steps" role="group" aria-label="Task status">
+              {TASK_STATUSES.map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={`task-step status-${statusSlug(st)}`}
+                  aria-pressed={sel.status === st}
+                  title={STATUS_HINT[st]}
+                  onClick={() => handleMoveStatus(sel.id, st)}
+                >
+                  {st}
+                </button>
+              ))}
             </div>
 
-            {/* Metadata */}
-            <div className="card" style={{ padding: 14, display: 'grid', gap: 8, fontSize: 13 }}>
-              <div><span className="muted">Assignee:</span> <strong>{selectedTask.assignee_name || 'Unassigned'}</strong></div>
-              <div><span className="muted">Story Points:</span> <strong>{selectedTask.story_points}</strong></div>
-              <div><span className="muted">Due Date:</span> <strong>{selectedTask.due_date || 'Not set'}</strong></div>
-              <div><span className="muted">Linked Company:</span> {selectedTask.company_name || '-'}</div>
-              <div><span className="muted">Linked Lead:</span> {selectedTask.lead_code ? `${selectedTask.lead_code} — ${selectedTask.lead_title}` : '-'}</div>
-              {selectedTask.labels && (
-                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <span className="muted">Labels:</span>
-                  {selectedTask.labels.split(',').map((l) => l.trim()).filter(Boolean).map((lb) => (
-                    <span key={lb} className="badge badge-slate">{lb}</span>
+            <div className={`lead-next-step${selDue.tone === 'over' ? ' is-overdue' : ''}`}>
+              <div className="lead-next-step-head">
+                <span className="lead-section-label">
+                  {selDue.tone === 'over' ? `Overdue · ${selDue.text}` : sel.status === 'Done' ? 'Finished' : 'Due'}
+                </span>
+              </div>
+              <div className="lead-next-step-what">
+                {sel.status === 'Done'
+                  ? (sel.completed_at ? formatDate(sel.completed_at.slice(0, 10)) : 'Done')
+                  : sel.due_date ? formatDate(sel.due_date) : 'No due date'}
+              </div>
+              <div className="lead-next-step-sub">
+                {sel.assignee_name ? `Assigned to ${sel.assignee_name}${sel.assignee === user?.id ? ' (me)' : ''}` : 'Not assigned to anyone yet'}
+              </div>
+            </div>
+
+            <div className="lead-details-card">
+              {([
+                ['Company', sel.company_name],
+                ['Effort', sel.story_points ? plural(sel.story_points, 'point') : ''],
+              ] as Array<[string, string]>).filter(([, v]) => v).map(([label, value]) => (
+                <div key={label}>
+                  <div className="lead-detail-label">{label}</div>
+                  <div className="lead-detail-value">{value}</div>
+                </div>
+              ))}
+              {sel.lead && (
+                <div className="lead-detail-wide">
+                  <div className="lead-detail-label">Lead</div>
+                  <button type="button" className="lead-link-btn task-lead-link" onClick={() => navigate(`/sales/leads?lead=${sel.lead}`)}>
+                    {[sel.lead_code, sel.lead_title].filter(Boolean).join(' · ')} <ChevronRight size={13} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+              {labelList(sel.labels).length > 0 && (
+                <div className="lead-detail-wide">
+                  <div className="lead-detail-label">Labels</div>
+                  <div className="task-labels">
+                    {labelList(sel.labels).map((lb) => <span key={lb} className="task-label">{lb}</span>)}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="lead-notes-card">
+              <div className="fu-section-head">
+                <span className="lead-section-label">Description</span>
+                {!sel.description && (
+                  <button type="button" className="lead-link-btn" onClick={() => openEdit(sel)}>
+                    <Plus size={13} /> Add
+                  </button>
+                )}
+              </div>
+              {sel.description
+                ? <div className="lead-notes-text">{sel.description}</div>
+                : <div className="lead-empty" style={{ marginTop: 4 }}>No description.</div>}
+            </div>
+
+            <div className="lead-notes-card">
+              <div className="fu-section-head">
+                <span className="lead-section-label">Checklist {selChecks.length > 0 && `(${selDone}/${selChecks.length})`}</span>
+              </div>
+              {selChecks.length > 0 && (
+                <div style={{ margin: '8px 0' }}>
+                  <ProgressMeter value={selDone} max={Math.max(1, selChecks.length)} color="#15803d" height={6} />
+                </div>
+              )}
+              {selChecks.length > 0 && (
+                <div className="task-checklist">
+                  {selChecks.map((it) => (
+                    <div key={it.id} className={`task-check-row${it.done ? ' is-done' : ''}`}>
+                      <label>
+                        <input type="checkbox" checked={it.done} onChange={() => handleToggleChecklistItem(sel, it.id)} />
+                        <span>{it.text}</span>
+                      </label>
+                      <button type="button" className="task-check-remove" aria-label={`Remove step: ${it.text}`} title="Remove this step"
+                        onClick={() => handleRemoveChecklistItem(sel, it.id)}>
+                        <X size={13} />
+                      </button>
+                    </div>
                   ))}
                 </div>
               )}
-            </div>
-
-            {/* Description */}
-            <div className="card" style={{ padding: 14 }}>
-              <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>Description</div>
-              <div style={{ fontSize: 13, color: '#334155', whiteSpace: 'pre-wrap' }}>
-                {selectedTask.description || 'No description provided.'}
-              </div>
-            </div>
-
-            {/* Subtasks / Checklist */}
-            <div className="card" style={{ padding: 14 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <span style={{ fontWeight: 700, fontSize: 13 }}>
-                  Subtasks ({(selectedTask.checklist || []).filter((c) => c.done).length}/{(selectedTask.checklist || []).length})
-                </span>
-              </div>
-              {(selectedTask.checklist || []).length > 0 && (
-                <div style={{ marginBottom: 10 }}>
-                  <ProgressMeter
-                    value={(selectedTask.checklist || []).filter((c) => c.done).length}
-                    max={Math.max(1, (selectedTask.checklist || []).length)}
-                    color="#15803d"
-                    height={6}
-                  />
-                </div>
-              )}
-              <div style={{ display: 'grid', gap: 6, marginBottom: 10 }}>
-                {(selectedTask.checklist || []).map((it) => (
-                  <label
-                    key={it.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      fontSize: 13,
-                      cursor: 'pointer',
-                      textDecoration: it.done ? 'line-through' : 'none',
-                      color: it.done ? '#64748b' : '#0f172a',
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={it.done}
-                      onChange={() => handleToggleChecklistItem(selectedTask, it.id)}
-                    />
-                    <span>{it.text}</span>
-                  </label>
-                ))}
-              </div>
-              <form onSubmit={handleAddSubtask} style={{ display: 'flex', gap: 6 }}>
+              <form onSubmit={handleAddSubtask} className="task-inline-form">
                 <input
                   className="input"
-                  placeholder="Add a subtask..."
+                  placeholder={selChecks.length ? 'Add another step…' : 'Break it into steps, e.g. "Get drawing approved"'}
                   value={newSubtaskText}
                   onChange={(e) => setNewSubtaskText(e.target.value)}
                 />
-                <button type="submit" className="btn btn-secondary btn-sm">Add</button>
+                <button type="submit" className="btn btn-secondary btn-sm" disabled={!newSubtaskText.trim()}>Add</button>
               </form>
             </div>
 
-            {/* Comments */}
-            <div className="card" style={{ padding: 14 }}>
-              <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 10 }}>
-                Comments ({selectedTask.comments.length})
-              </div>
-              <div style={{ display: 'grid', gap: 10, marginBottom: 12 }}>
-                {selectedTask.comments.length === 0 ? (
-                  <div className="muted" style={{ fontSize: 12 }}>No comments yet.</div>
-                ) : (
-                  selectedTask.comments.map((cm) => (
-                    <div key={cm.id} style={{ padding: 10, borderRadius: 6, backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#64748b', marginBottom: 4 }}>
-                        <strong style={{ color: '#0f172a' }}>{cm.author_name || 'User'}</strong>
-                        <span>{new Date(cm.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+            <div className="lead-notes-card">
+              <div className="lead-section-label">Comments ({sel.comments.length})</div>
+              {sel.comments.length > 0 && (
+                <div className="task-comments">
+                  {sel.comments.map((cm) => (
+                    <div key={cm.id} className="task-comment">
+                      <div className="task-comment-head">
+                        <strong>{cm.author_name || 'User'}</strong>
+                        <span>{new Date(cm.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>
                       </div>
-                      <div style={{ fontSize: 13, color: '#1e293b', whiteSpace: 'pre-wrap' }}>{cm.body}</div>
+                      <div className="task-comment-body">{cm.body}</div>
                     </div>
-                  ))
-                )}
-              </div>
-              <form onSubmit={handleAddComment} style={{ display: 'flex', gap: 6 }}>
+                  ))}
+                </div>
+              )}
+              <form onSubmit={handleAddComment} className="task-inline-form">
                 <input
                   className="input"
-                  placeholder="Write a comment..."
+                  placeholder={sel.comments.length ? 'Reply…' : 'Write a comment or update…'}
                   value={newCommentText}
                   onChange={(e) => setNewCommentText(e.target.value)}
                 />
-                <button type="submit" className="btn btn-primary btn-sm" disabled={postingComment}>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={postingComment || !newCommentText.trim()}>
                   <Send size={13} />
-                  <span>Post</span>
+                  <span>{postingComment ? 'Posting…' : 'Post'}</span>
                 </button>
               </form>
             </div>
@@ -755,99 +944,148 @@ export function SalesTasksPage() {
         )}
       </DetailDrawer>
 
-      {/* Create / Edit Task Modal */}
+      {menu && (
+        <div
+          className="lead-action-menu"
+          role="menu"
+          aria-label={`Actions for ${menu.task.task_key}`}
+          data-task-action-surface
+          style={{ top: menu.top, left: menu.left }}
+        >
+          {selectedTask?.id !== menu.task.id && (
+            <button type="button" className="lead-action-item" role="menuitem" onClick={() => runMenuAction('open', menu.task)}>
+              <Eye size={15} /><span className="lead-action-label">Open</span>
+            </button>
+          )}
+          <button type="button" className="lead-action-item" role="menuitem" onClick={() => runMenuAction('edit', menu.task)}>
+            <Edit2 size={15} /><span className="lead-action-label">Edit task</span>
+          </button>
+          {TASK_STATUSES.filter((st) => st !== menu.task.status).map((st, i) => (
+            <button
+              key={st}
+              type="button"
+              className={`lead-action-item${i === 0 ? ' lead-action-group-start' : ''}`}
+              role="menuitem"
+              onClick={() => runMenuAction(`move:${st}`, menu.task)}
+            >
+              {st === 'Done' ? <Check size={15} /> : <ArrowRight size={15} />}
+              <span className="lead-action-label">{st === 'Done' ? 'Mark done' : `Move to ${st}`}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       <Modal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editingTask ? `Edit ${editingTask.task_key}` : 'Create Jira Task'}
+        onClose={() => { if (!saving) setModalOpen(false); }}
+        title={editingTask ? `Edit ${editingTask.task_key}` : 'New task'}
       >
-        <form onSubmit={handleSaveTask} style={{ display: 'grid', gap: 14 }}>
-          <div className="field">
-            <label>Task Summary / Title *</label>
-            <input
-              className="input"
-              required
-              placeholder="e.g. Prepare bulk quote for Sahyadri 40 trolleys"
-              value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-            />
-          </div>
+        <form onSubmit={handleSaveTask} noValidate className="lead-form">
+          <section className="lead-form-section">
+            <h3 className="lead-form-heading"><span>1</span> What needs to be done</h3>
+            <div className="field">
+              <label htmlFor="task-title">Task *</label>
+              <input
+                id="task-title"
+                className="input"
+                maxLength={200}
+                placeholder="e.g. Prepare bulk quote for Sahyadri 40 trolleys"
+                value={form.title}
+                aria-invalid={Boolean(titleError)}
+                onChange={(e) => { setForm({ ...form, title: e.target.value }); if (titleError) setTitleError(''); }}
+              />
+              <FieldError message={titleError} />
+            </div>
+            <div className="form-grid">
+              <div className="field">
+                <label>Type</label>
+                <SelectDropdown value={form.task_type} onChange={(value) => setForm({ ...form, task_type: value as TaskType })}
+                  options={TASK_TYPES.map((tp) => ({ value: tp, label: tp }))} ariaLabel="Task type" searchable={false} highlightWhenSet={false} />
+              </div>
+              <div className="field">
+                <label>Priority</label>
+                <SelectDropdown value={form.priority} onChange={(value) => setForm({ ...form, priority: value as TaskPriority })}
+                  options={TASK_PRIORITIES.map((pr) => ({ value: pr, label: pr }))} ariaLabel="Priority" searchable={false} highlightWhenSet={false} />
+              </div>
+            </div>
+            <div className="field">
+              <label>Details</label>
+              <textarea className="textarea" placeholder="Anything the person doing it should know" value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })} />
+            </div>
+          </section>
 
-          <div className="form-grid">
-            <div className="field">
-              <label>Issue Type</label>
-              <SelectDropdown value={form.task_type} onChange={(value) => setForm({ ...form, task_type: value as TaskType })}
-                options={TASK_TYPES.map((tp) => ({ value: tp, label: tp }))} ariaLabel="Issue type" />
+          <section className="lead-form-section">
+            <h3 className="lead-form-heading"><span>2</span> Who and by when</h3>
+            <div className="form-grid">
+              <div className="field">
+                <label>Assigned to</label>
+                <SelectDropdown value={form.assignee} onChange={(value) => setForm({ ...form, assignee: value })}
+                  options={assigneeOptions} searchable highlightWhenSet={false} ariaLabel="Assigned to" />
+              </div>
+              <div className="field">
+                <label>Due date</label>
+                <CustomDatePicker ariaLabel="Task due date" value={form.due_date} onChange={(val) => setForm({ ...form, due_date: val })} />
+                <div className="fu-date-chips" role="group" aria-label="Quick due dates">
+                  {([['Today', today], ['Tomorrow', addDays(today, 1)], ['In 3 days', addDays(today, 3)], ['Next week', addDays(today, 7)]] as Array<[string, string]>).map(([label, date]) => (
+                    <button key={label} type="button" className="fu-date-chip" aria-pressed={form.due_date === date} onClick={() => setForm({ ...form, due_date: date })}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
-            <div className="field">
-              <label>Status</label>
-              <SelectDropdown value={form.status} onChange={(value) => setForm({ ...form, status: value as TaskStatus })}
-                options={TASK_STATUSES.map((st) => ({ value: st, label: st }))} ariaLabel="Status" />
+          </section>
+
+          <section className="lead-form-section">
+            <h3 className="lead-form-heading"><span>3</span> Linked to</h3>
+            <div className="form-grid">
+              <div className="field">
+                <label>Lead</label>
+                <SelectDropdown value={form.lead} searchable highlightWhenSet={false} ariaLabel="Linked lead" placeholder="Search a lead…"
+                  options={leadOptions}
+                  onChange={(value) => {
+                    const ld = leads.find((x) => String(x.id) === value);
+                    setForm({ ...form, lead: value, company: ld?.company ? String(ld.company) : form.company });
+                  }}
+                />
+              </div>
+              <div className="field">
+                <label>Company</label>
+                <SelectDropdown value={form.company} onChange={(value) => setForm({ ...form, company: value })}
+                  placeholder="Search a company…" options={companyOptions} searchable highlightWhenSet={false} ariaLabel="Linked company" />
+              </div>
             </div>
-            <div className="field">
-              <label>Priority</label>
-              <SelectDropdown value={form.priority} onChange={(value) => setForm({ ...form, priority: value as TaskPriority })}
-                options={TASK_PRIORITIES.map((pr) => ({ value: pr, label: pr }))} ariaLabel="Priority" />
+          </section>
+
+          <details className="contact-more" open={moreDetailsUsed || undefined}>
+            <summary>More details (status, labels, effort)</summary>
+            <div className="form-grid" style={{ marginTop: 12 }}>
+              <div className="field">
+                <label>Status</label>
+                <SelectDropdown value={form.status} onChange={(value) => setForm({ ...form, status: value as TaskStatus })}
+                  options={TASK_STATUSES.map((st) => ({ value: st, label: st, subtext: STATUS_HINT[st] }))} ariaLabel="Status" searchable={false} highlightWhenSet={false} />
+              </div>
+              <div className="field">
+                <label>Effort (points)</label>
+                <SelectDropdown value={form.story_points} onChange={(value) => setForm({ ...form, story_points: value })}
+                  options={[1, 2, 3, 5, 8, 13].map((points) => ({ value: String(points), label: plural(points, 'point') }))} ariaLabel="Effort points" searchable={false} highlightWhenSet={false} />
+              </div>
             </div>
-            <div className="field">
-              <label>Story Points</label>
-              <SelectDropdown value={form.story_points} onChange={(value) => setForm({ ...form, story_points: value })}
-                options={[1, 2, 3, 5, 8, 13].map((points) => ({ value: String(points), label: `${points} pts` }))} ariaLabel="Story points" />
-            </div>
-            <div className="field">
-              <label>Assignee</label>
-              <SelectDropdown value={form.assignee} onChange={(value) => setForm({ ...form, assignee: value })}
-                placeholder="-- Unassigned --" options={users.map((u) => ({ value: String(u.id), label: u.full_name, badge: u.primary_role }))}
-                searchable ariaLabel="Assignee" />
-            </div>
-            <div className="field">
-              <label>Due Date</label>
-              <CustomDatePicker
-                ariaLabel="Task due date"
-                value={form.due_date}
-                onChange={(val) => setForm({ ...form, due_date: val })}
+            <div className="field" style={{ marginTop: 12 }}>
+              <label>Labels</label>
+              <input
+                className="input"
+                placeholder="Separate with commas, e.g. Industrial, Urgent-Quote"
+                value={form.labels}
+                onChange={(e) => setForm({ ...form, labels: e.target.value })}
               />
             </div>
-            <div className="field">
-              <label>Linked Lead (Optional)</label>
-              <SelectDropdown value={form.lead} placeholder="-- None --" searchable ariaLabel="Linked lead"
-                options={leads.map((l) => ({ value: String(l.id), label: `${l.lead_code} — ${l.title}` }))}
-                onChange={(value) => {
-                  const ld = leads.find((x) => String(x.id) === value);
-                  setForm({
-                    ...form,
-                    lead: value,
-                    company: ld?.company ? String(ld.company) : form.company,
-                  });
-                }}
-              />
-            </div>
-            <div className="field">
-              <label>Linked Company (Optional)</label>
-              <SelectDropdown value={form.company} onChange={(value) => setForm({ ...form, company: value })}
-                placeholder="-- None --" options={companies.map((c) => ({ value: String(c.id), label: c.name, badge: c.company_type }))}
-                searchable ariaLabel="Linked company" />
-            </div>
-          </div>
-
-          <div className="field">
-            <label>Labels (comma-separated)</label>
-            <input
-              className="input"
-              placeholder="Industrial, Marketing, Urgent-Quote"
-              value={form.labels}
-              onChange={(e) => setForm({ ...form, labels: e.target.value })}
-            />
-          </div>
-
-          <div className="field">
-            <label>Description</label>
-            <textarea className="textarea" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-          </div>
+          </details>
 
           <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : editingTask ? 'Save Task' : 'Create Task'}</button>
+            <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => setModalOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : editingTask ? 'Save task' : 'Create task'}</button>
           </div>
         </form>
       </Modal>

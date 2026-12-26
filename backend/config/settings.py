@@ -128,5 +128,9 @@ REST_FRAMEWORK = {
 
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(hours=12),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    # Refresh tokens are only issued for "Keep me signed in on this device".
+    # Each renewal issues a fresh 30-day token, so a device stays signed in as
+    # long as it is used at least once every 30 days.
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=30),
+    "ROTATE_REFRESH_TOKENS": True,
 }

@@ -161,7 +161,9 @@ class SalesDashboardTrendView(APIView):
 
         if metric == "source":
             granularity = "category"
-            sources = [value for value, _ in Lead.SOURCE_CHOICES]
+            from .crm_views import _source_names
+
+            sources = _source_names(qs)
             points = []
             for src in sources:
                 cur = [r for r in rows if r[2] == src]

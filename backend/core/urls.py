@@ -1,6 +1,8 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
+from rest_framework_simplejwt.views import TokenRefreshView
 
+from sales.receivables_api import ReceivablesView, VerifyPaymentView
 from sales.indiamart_api import (
     IndiaMartClearTestView,
     IndiaMartEnquiriesView,
@@ -29,6 +31,7 @@ router.register("admin/users", StaffViewSet, basename="admin-user")
 
 urlpatterns = [
     path("auth/login/", LoginView.as_view(), name="auth-login"),
+    path("auth/refresh/", TokenRefreshView.as_view(), name="auth-refresh"),
     path("auth/me/", MeView.as_view(), name="auth-me"),
     path("users/", UserListView.as_view(), name="user-list"),
     path("demo-config/", DemoConfigView.as_view(), name="demo-config"),
@@ -47,6 +50,8 @@ urlpatterns = [
         IndiaMartReassignView.as_view(),
         name="admin-indiamart-reassign",
     ),
+    path("admin/receivables/", ReceivablesView.as_view(), name="admin-receivables"),
+    path("admin/receivables/payments/<int:pk>/verify/", VerifyPaymentView.as_view(), name="admin-verify-payment"),
     path("admin/indiamart/clear-test/", IndiaMartClearTestView.as_view(), name="admin-indiamart-clear-test"),
     path("", include(router.urls)),
 ]

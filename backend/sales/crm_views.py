@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Prefetch, Q, Sum
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -19,6 +19,7 @@ from finance.models import Invoice, Payment
 from finance.serializers import InvoiceSerializer, PaymentSerializer
 from masters.models import Customer, Product
 from .crm_serializers import (
+    LeadSourceSerializer,
     FollowUpSerializer,
     LeadSerializer,
     SalesContactSerializer,
@@ -26,7 +27,9 @@ from .crm_serializers import (
     SalesTaskCommentSerializer,
     SalesTaskSerializer,
 )
-from .models import FollowUp, Lead, SalesContact, SalesPaymentCollection, SalesTask, SalesTaskComment
+from .models import FollowUp, Lead, LeadSource, SalesContact, SalesPaymentCollection, SalesTask, SalesTaskComment
+from .deal_terms import apply_deal, validate_deal
+from .followup_rules import CALL_LIMIT, CLOSED_STAGES, calls_since_progress, refresh_next_followup
 from .scoping import (
     activity_for,
     collections_for,
@@ -81,7 +84,11 @@ class SalesContactViewSet(viewsets.ModelViewSet):
     search_fields = ["full_name", "designation", "phone", "whatsapp", "email", "company__name", "company_name_text", "city"]
 
     def get_queryset(self):
-        return contacts_for(self.request.user, super().get_queryset())
+        visible = leads_for(self.request.user, Lead.objects.all()).select_related("product").prefetch_related("product_lines__product")
+        return contacts_for(self.request.user, super().get_queryset()).prefetch_related(
+            Prefetch("leads", queryset=visible, to_attr="visible_leads"),
+            Prefetch("additional_leads", queryset=visible, to_attr="visible_additional_leads"),
+        )
 
     def perform_create(self, serializer):
         company = serializer.validated_data.get("company")
@@ -127,7 +134,7 @@ class SalesContactViewSet(viewsets.ModelViewSet):
 class LeadViewSet(viewsets.ModelViewSet):
     queryset = (
         Lead.objects.select_related("company", "contact", "product", "assigned_to", "created_by")
-        .prefetch_related("additional_contacts", "product_lines__product", "indiamart_enquiries")
+        .prefetch_related("additional_contacts", "product_lines__product", "indiamart_enquiries", "followups", "sales_collections")
         .all()
     )
     serializer_class = LeadSerializer
@@ -172,7 +179,7 @@ class LeadViewSet(viewsets.ModelViewSet):
                 extra["estimated_value_inr"] = (product.base_selling_price_inr * qty).quantize(Decimal("0.01"))
             if product_lines and serializer.validated_data.get("estimated_value_inr") in (None, Decimal("0.00")):
                 extra["estimated_value_inr"] = sum(
-                    (line["product"].base_selling_price_inr * line["quantity"] for line in product_lines),
+                    (line["product"].base_selling_price_inr * line["quantity"] for line in product_lines if line.get("product")),
                     Decimal("0.00"),
                 ).quantize(Decimal("0.01"))
 
@@ -202,6 +209,8 @@ class LeadViewSet(viewsets.ModelViewSet):
         company = serializer.validated_data.get("company", serializer.instance.company)
         product_lines = serializer.validated_data.get("product_lines")
         extra = {}
+        if prev_stage != next_stage:
+            extra["stage_changed_at"] = timezone.now()
         if next_stage in {Lead.STAGE_WON, Lead.STAGE_LOST} and prev_stage != next_stage:
             extra["actual_close_date"] = get_effective_today()
         elif prev_stage in {Lead.STAGE_WON, Lead.STAGE_LOST} and next_stage not in {Lead.STAGE_WON, Lead.STAGE_LOST}:
@@ -215,7 +224,7 @@ class LeadViewSet(viewsets.ModelViewSet):
             serializer.instance.estimated_value_inr,
         ) in (None, Decimal("0.00")):
             extra["estimated_value_inr"] = sum(
-                (line["product"].base_selling_price_inr * line["quantity"] for line in product_lines),
+                (line["product"].base_selling_price_inr * line["quantity"] for line in product_lines if line.get("product")),
                 Decimal("0.00"),
             ).quantize(Decimal("0.01"))
         lead = serializer.save(**extra)
@@ -232,6 +241,7 @@ class LeadViewSet(viewsets.ModelViewSet):
         )
 
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def change_stage(self, request, pk=None):
         lead = self.get_object()
         new_stage = request.data.get("stage")
@@ -241,6 +251,8 @@ class LeadViewSet(viewsets.ModelViewSet):
         lost_reason = (request.data.get("lost_reason") or "").strip()
         if new_stage == Lead.STAGE_LOST and not lost_reason and not lead.lost_reason:
             raise ValidationError({"lost_reason": "Please provide a reason when marking a lead Lost."})
+
+        deal_clean = validate_deal(lead, request.data["deal"]) if request.data.get("deal") else None
 
         old_stage = lead.stage
         lead.stage = new_stage
@@ -252,6 +264,8 @@ class LeadViewSet(viewsets.ModelViewSet):
             lead.actual_close_date = None
         if lost_reason:
             lead.lost_reason = lost_reason
+        if old_stage != new_stage:
+            lead.stage_changed_at = timezone.now()
         if request.data.get("notes"):
             lead.notes = f"{lead.notes}\n{request.data['notes']}".strip() if lead.notes else request.data["notes"]
         lead.save()
@@ -271,7 +285,22 @@ class LeadViewSet(viewsets.ModelViewSet):
             reason=lost_reason,
             is_demo=False,
         )
-        return Response(LeadSerializer(lead).data)
+        if deal_clean:
+            apply_deal(lead, deal_clean, request.user)
+        lead = self.get_queryset().get(pk=lead.pk)
+        return Response(LeadSerializer(lead, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def deal(self, request, pk=None):
+        """Update the deal value / advance asked, or record money the client paid, without changing stage."""
+        lead = self.get_object()
+        if lead.stage == Lead.STAGE_LOST:
+            raise ValidationError({"detail": "This lead is Lost. Reopen it before recording payments."})
+        clean = validate_deal(lead, request.data)
+        with transaction.atomic():
+            apply_deal(lead, clean, request.user)
+        lead = self.get_queryset().get(pk=lead.pk)
+        return Response(LeadSerializer(lead, context={"request": request}).data)
 
     @action(detail=True, methods=["post"])
     def add_note(self, request, pk=None):
@@ -296,6 +325,30 @@ class LeadViewSet(viewsets.ModelViewSet):
         )
         return Response(LeadSerializer(lead).data)
 
+    @action(detail=True, methods=["post"])
+    def keep_open(self, request, pk=None):
+        """After 3 unanswered calls the salesperson chose to keep trying: the call count starts again."""
+        lead = self.get_object()
+        if lead.stage in CLOSED_STAGES:
+            raise ValidationError({"detail": f"This lead is already {lead.stage}."})
+        calls = calls_since_progress(lead)
+        lead.call_count_reset_at = timezone.now()
+        lead.save(update_fields=["call_count_reset_at", "updated_at"])
+        note = (request.data.get("note") or "").strip()
+        log_audit(
+            actor=request.user,
+            module="sales_crm",
+            entity_type="Lead",
+            entity_id=lead.id,
+            entity_label=f"{lead.lead_code} — {lead.title}",
+            action="KEEP_LEAD_OPEN",
+            previous_state=f"{calls} calls, stage {lead.stage}",
+            new_state="Kept open, call count reset",
+            reason=note,
+            is_demo=False,
+        )
+        return Response(LeadSerializer(lead, context={"request": request}).data)
+
     @action(detail=True, methods=["get"])
     def activity(self, request, pk=None):
         lead = self.get_object()
@@ -303,10 +356,10 @@ class LeadViewSet(viewsets.ModelViewSet):
             str(followup_id)
             for followup_id in FollowUp.objects.filter(lead=lead).values_list("id", flat=True)
         ]
-        logs = AuditLog.objects.filter(module="sales_crm").filter(
+        logs = AuditLog.objects.select_related("actor").filter(module="sales_crm").filter(
             Q(entity_type="Lead", entity_id=str(lead.id))
             | Q(entity_type="FollowUp", entity_id__in=followup_ids)
-        ).order_by("-timestamp", "-id")[:20]
+        ).order_by("-timestamp", "-id")[:100]
         return Response(AuditLogSerializer(logs, many=True).data)
 
 
@@ -386,6 +439,8 @@ class FollowUpViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def complete(self, request, pk=None):
         fu = self.get_object()
+        if fu.status not in (FollowUp.STATUS_PENDING, FollowUp.STATUS_RESCHEDULED):
+            raise ValidationError({"detail": f"This follow-up is already {fu.status.lower()}."})
         outcome = (request.data.get("outcome") or "").strip()
         if not outcome:
             raise ValidationError({"outcome": "Please enter the follow-up outcome or call summary."})
@@ -407,11 +462,27 @@ class FollowUpViewSet(viewsets.ModelViewSet):
             reason=outcome,
             is_demo=False,
         )
-        return Response(FollowUpSerializer(fu).data)
+        if fu.lead:
+            refresh_next_followup(fu.lead)
+        data = dict(FollowUpSerializer(fu).data)
+        data["suggest_lost"] = None
+        if fu.lead and fu.followup_type == FollowUp.TYPE_CALL and fu.lead.stage not in CLOSED_STAGES:
+            calls = calls_since_progress(fu.lead)
+            if calls >= CALL_LIMIT:
+                data["suggest_lost"] = {
+                    "lead_id": fu.lead.id,
+                    "lead_code": fu.lead.lead_code,
+                    "lead_title": fu.lead.title,
+                    "stage": fu.lead.stage,
+                    "calls": calls,
+                }
+        return Response(data)
 
     @action(detail=True, methods=["post"])
     def reschedule(self, request, pk=None):
         fu = self.get_object()
+        if fu.status not in (FollowUp.STATUS_PENDING, FollowUp.STATUS_RESCHEDULED):
+            raise ValidationError({"detail": f"A {fu.status.lower()} follow-up can't be rescheduled. Schedule a new one instead."})
         new_date_raw = request.data.get("due_date")
         if not new_date_raw:
             raise ValidationError({"due_date": "New due date is required."})
@@ -427,8 +498,7 @@ class FollowUpViewSet(viewsets.ModelViewSet):
         fu.status = FollowUp.STATUS_RESCHEDULED
         fu.save()
         if fu.lead:
-            fu.lead.next_followup_date = new_date
-            fu.lead.save(update_fields=["next_followup_date", "updated_at"])
+            refresh_next_followup(fu.lead)
 
         log_audit(
             actor=request.user,
@@ -453,6 +523,12 @@ class SalesPaymentCollectionViewSet(viewsets.ModelViewSet):
     permission_classes = [RoleRequiredPermission]
     allowed_roles = [ROLE_OWNER, ROLE_SALES]
     read_roles = [ROLE_OWNER, ROLE_SALES]
+    # Money records: Sales can record, only the Owner can change, delete or verify them.
+    action_roles = {
+        "update": [ROLE_OWNER],
+        "partial_update": [ROLE_OWNER],
+        "destroy": [ROLE_OWNER],
+    }
     filterset_fields = ["customer", "payment_type", "method", "status"]
     search_fields = ["collection_number", "customer__name", "reference_no", "notes"]
 
@@ -461,10 +537,14 @@ class SalesPaymentCollectionViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         with transaction.atomic():
+            extra = {}
+            if not sees_all_sales(self.request.user):
+                extra["status"] = SalesPaymentCollection.STATUS_PENDING  # only the Owner verifies
             collection = serializer.save(
                 collection_number=_next_collection_number(),
                 recorded_by=self.request.user,
                 is_demo=False,
+                **extra,
             )
             log_audit(
                 actor=self.request.user,
@@ -529,16 +609,30 @@ class SalesActivityNoteView(APIView):
         if not subject:
             raise ValidationError({"subject": "Activity summary is required."})
 
+        # Optionally about one lead: then it is filed on that lead and shows in the lead's history too.
+        lead = None
+        lead_ref = str(request.data.get("lead") or "").strip()
+        if lead_ref:
+            lead = leads_for(request.user, Lead.objects.all()).filter(pk=int(lead_ref)).first() if lead_ref.isdigit() else None
+            if lead is None:
+                raise ValidationError({"lead": "That lead is not in your list."})
+
         log = log_audit(
             actor=request.user,
             module="sales_crm",
-            entity_type="SalesActivity",
-            entity_id=f"ACT-{int(timezone.now().timestamp())}",
-            entity_label=entity_label[:200],
+            entity_type="Lead" if lead else "SalesActivity",
+            entity_id=str(lead.id) if lead else f"ACT-{int(timezone.now().timestamp())}",
+            entity_label=(f"{lead.lead_code} — {lead.title}" if lead else entity_label)[:200],
             action=action_label[:100],
             new_state=subject[:100],
             reason=notes,
-            details={"subject": subject, "notes": notes},
+            details={
+                "subject": subject,
+                "notes": notes,
+                "logged_activity": True,
+                "reference": (request.data.get("related_label") or "").strip(),
+                **({"lead_id": lead.id} if lead else {}),
+            },
             is_demo=False,
         )
         return Response(AuditLogSerializer(log).data, status=status.HTTP_201_CREATED)
@@ -671,7 +765,8 @@ class SalesDashboardView(APIView):
 
         source_breakdown = []
         source_wise_series = []
-        for src_val, src_label in Lead.SOURCE_CHOICES:
+        for src_val in _source_names(leads_qs):
+            src_label = src_val
             src_qs = leads_qs.filter(source=src_val)
             if src_qs.exists():
                 s_val = src_qs.aggregate(s=Sum("estimated_value_inr"))["s"] or Decimal("0.00")
@@ -1009,7 +1104,7 @@ class SalesDashboardView(APIView):
                 "stage": stage_filter,
             },
             "filter_options": {
-                "sources": [s[0] for s in Lead.SOURCE_CHOICES],
+                "sources": LeadSource.active_names(),
                 "stages": [s[0] for s in Lead.STAGE_CHOICES],
                 "salespeople": salespeople_opts,
                 "companies": company_opts,
@@ -1170,3 +1265,45 @@ class SalesTaskViewSet(viewsets.ModelViewSet):
         task.checklist = checklist
         task.save(update_fields=["checklist", "updated_at"])
         return Response(SalesTaskSerializer(task).data)
+
+
+
+def _source_names(leads_qs):
+    """Active sources plus any older value still used by these leads, so nothing drops off the charts."""
+    names = LeadSource.active_names()
+    used = set(leads_qs.values_list("source", flat=True).distinct())
+    return names + sorted(n for n in used - set(names) if n)
+
+
+class LeadSourceViewSet(viewsets.ModelViewSet):
+    """Lead sources. Sales and the Owner add sources from the lead form; only the Owner renames or retires one."""
+
+    queryset = LeadSource.objects.all()
+    serializer_class = LeadSourceSerializer
+    permission_classes = [RoleRequiredPermission]
+    allowed_roles = [ROLE_OWNER, ROLE_SALES]
+    action_roles = {
+        "update": [ROLE_OWNER],
+        "partial_update": [ROLE_OWNER],
+        "destroy": [ROLE_OWNER],
+    }
+    http_method_names = ["get", "post", "patch", "head", "options"]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.request.query_params.get("all") != "1":
+            qs = qs.filter(is_active=True)
+        return qs
+
+    def perform_create(self, serializer):
+        source = serializer.save(created_by=self.request.user)
+        log_audit(
+            actor=self.request.user,
+            module="sales_crm",
+            entity_type="LeadSource",
+            entity_id=source.id,
+            entity_label=source.name,
+            action="CREATE_LEAD_SOURCE",
+            new_state="Active",
+            is_demo=False,
+        )

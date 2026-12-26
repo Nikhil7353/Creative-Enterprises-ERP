@@ -12,6 +12,7 @@ from core.services import log_audit, notify_user
 from masters.models import Item, Unit
 from projects.models import Project
 from .models import BOM, BOMLine, BOMOperation, Quotation, SalesOrder
+from .quotation_document import quotation_document
 from .scoping import quotations_for
 from .serializers import BOMSerializer, QuotationSerializer, SalesOrderDetailSerializer, SalesOrderListSerializer
 
@@ -75,7 +76,26 @@ class QuotationViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if instance.status != Quotation.STATUS_DRAFT:
             raise ValidationError({"detail": f"A {instance.status} quotation cannot be deleted."})
-        instance.delete()
+        if not user_has_any_role(self.request.user, [ROLE_OWNER]):
+            # Sales may only throw away their own drafts that the Owner has never seen.
+            if instance.created_by_id != self.request.user.id:
+                raise PermissionDenied("Only the person who made this draft can delete it.")
+            if instance.submitted_at is not None:
+                raise ValidationError({"detail": "This draft was already sent for approval once, so it cannot be deleted. Ask the Owner."})
+        label = f"{instance.quote_number} v{instance.version}"
+        entity_id, project_id = instance.id, instance.project_id
+        with transaction.atomic():
+            instance.delete()
+            log_audit(
+                actor=self.request.user,
+                module="sales",
+                entity_type="Quotation",
+                entity_id=entity_id,
+                entity_label=label,
+                action="DELETE_QUOTATION",
+                previous_state=Quotation.STATUS_DRAFT,
+                project_id=project_id,
+            )
 
     def perform_create(self, serializer):
         with transaction.atomic():
@@ -99,8 +119,14 @@ class QuotationViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def create_revision(self, request, pk=None):
         orig = self.get_object()
+        if orig.status not in (Quotation.STATUS_APPROVED, Quotation.STATUS_ACCEPTED):
+            raise ValidationError({"detail": f"Only an Approved or Accepted quotation can be revised (this one is {orig.status})."})
+        if getattr(orig, "converted_order", None) is not None:
+            raise ValidationError({"detail": f"{orig.quote_number} v{orig.version} is already a Sales Order, so it cannot be revised."})
         with transaction.atomic():
             latest_ver = Quotation.objects.filter(quote_number=orig.quote_number).order_by("-version").first().version
+            if latest_ver != orig.version:
+                raise ValidationError({"detail": f"{orig.quote_number} already has a newer version (v{latest_ver}). Revise that one."})
             orig_prev_status = orig.status
             if orig.status not in (Quotation.STATUS_SUPERSEDED, Quotation.STATUS_REJECTED):
                 orig.status = Quotation.STATUS_SUPERSEDED
@@ -126,6 +152,7 @@ class QuotationViewSet(viewsets.ModelViewSet):
                 selling_price_inr=Decimal(str(request.data.get("selling_price_inr", orig.selling_price_inr))),
                 promised_delivery_date=request.data.get("promised_delivery_date") or orig.promised_delivery_date,
                 notes=request.data.get("notes", orig.notes),
+                **{f: getattr(orig, f) for f in Quotation.PRINT_FIELDS},
                 created_by=request.user,
                 is_demo=orig.is_demo,
             )
@@ -141,6 +168,11 @@ class QuotationViewSet(viewsets.ModelViewSet):
                 project_id=rev.project_id,
             )
         return Response(QuotationSerializer(rev).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["get"])
+    def document(self, request, pk=None):
+        """Everything the printable quotation shows. Scoped like the list: colleagues' quotes are 404."""
+        return Response(quotation_document(self.get_object()))
 
     @action(detail=True, methods=["post"])
     def submit(self, request, pk=None):
@@ -206,7 +238,7 @@ class QuotationViewSet(viewsets.ModelViewSet):
                 title=f"Quotation Approved: {quote.quote_number} v{quote.version}",
                 message=f"{quote.title} is approved and can be sent to {quote.customer.name}.",
                 severity=Notification.SEVERITY_INFO,
-                link_path="/sales/quotations",
+                link_path=f"/sales/quotations?quote={quote.id}",
                 entity_type="Quotation",
                 entity_id=quote.id,
                 is_demo=False,
@@ -247,7 +279,7 @@ class QuotationViewSet(viewsets.ModelViewSet):
                 title=f"Quotation Sent Back: {quote.quote_number} v{quote.version}",
                 message=f"Changes needed: {reason}",
                 severity=Notification.SEVERITY_WARNING,
-                link_path="/sales/quotations",
+                link_path=f"/sales/quotations?quote={quote.id}",
                 entity_type="Quotation",
                 entity_id=quote.id,
                 is_demo=False,

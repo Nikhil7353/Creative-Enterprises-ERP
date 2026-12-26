@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Customer, Item, Product, ProductImage, StoreLocation, Unit, Vendor
+from .models import Customer, Item, Product, ProductCategory, ProductImage, StoreLocation, Unit, Vendor
 
 
 class UnitSerializer(serializers.ModelSerializer):
@@ -98,13 +98,80 @@ class VendorSerializer(serializers.ModelSerializer):
         fields = ["id", "code", "name", "contact_person", "phone", "email", "gstin", "city", "lead_time_days", "is_active"]
 
 
+class ProductCategorySerializer(serializers.ModelSerializer):
+    product_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProductCategory
+        fields = ["id", "name", "is_active", "product_count", "created_at"]
+        read_only_fields = ["created_at"]
+
+    def get_product_count(self, obj):
+        counts = self.context.get("category_counts")
+        if counts is None:
+            return Product.objects.filter(category=obj.name).count()
+        return counts.get(obj.name, 0)
+
+    def validate_name(self, value):
+        name = " ".join((value or "").split())
+        if len(name) < 2:
+            raise serializers.ValidationError("Enter at least 2 characters.")
+        existing = ProductCategory.objects.filter(name__iexact=name)
+        if self.instance:
+            existing = existing.exclude(pk=self.instance.pk)
+        found = existing.first()
+        if found:
+            hint = "" if found.is_active else " It was retired; ask the Owner to turn it back on."
+            raise serializers.ValidationError(f"\"{found.name}\" already exists.{hint}")
+        return name
+
+
 class ProductSerializer(serializers.ModelSerializer):
     unit_code = serializers.CharField(source="unit.code", read_only=True)
 
     images = serializers.SerializerMethodField()
+    price_history = serializers.SerializerMethodField()
+    usage = serializers.SerializerMethodField()
 
     def get_images(self, obj):
         return ProductImageSerializer(obj.images.all(), many=True, context=self.context).data
+
+    def get_price_history(self, obj):
+        rows = list(obj.price_changes.all())[:10]
+        return [
+            {
+                "old_price_inr": str(row.old_price_inr),
+                "new_price_inr": str(row.new_price_inr),
+                "changed_by_name": (row.changed_by.get_full_name() or row.changed_by.username) if row.changed_by else "",
+                "changed_at": row.changed_at.isoformat(),
+            }
+            for row in rows
+        ]
+
+    def get_usage(self, obj):
+        usage = self.context.get("product_usage") or {}
+        return usage.get(obj.id, {"open_leads": 0, "quotations": 0, "last_quoted_on": None})
+
+    def validate_code(self, value):
+        code = (value or "").strip().upper()
+        if not code:
+            raise serializers.ValidationError("Enter a product code.")
+        clash = Product.objects.filter(code__iexact=code)
+        if self.instance:
+            clash = clash.exclude(pk=self.instance.pk)
+        found = clash.first()
+        if found:
+            raise serializers.ValidationError(f"Code {code} is already used by \"{found.name}\".")
+        return code
+
+    def validate_category(self, value):
+        name = " ".join((value or "").split())
+        match = ProductCategory.objects.filter(name__iexact=name, is_active=True).first()
+        if not match:
+            if self.instance is not None and self.instance.category == value:
+                return value
+            raise serializers.ValidationError(f"\"{name}\" is not a product category. Add it with \"Add new category\" first.")
+        return match.name
 
     class Meta:
         model = Product
@@ -123,7 +190,11 @@ class ProductSerializer(serializers.ModelSerializer):
             "description",
             "images",
             "is_active",
+            "price_history",
+            "usage",
         ]
+        # The friendlier check is validate_code; skip DRF's generic "already exists" message.
+        extra_kwargs = {"code": {"validators": []}}
 
 
 class ProductImageSerializer(serializers.ModelSerializer):

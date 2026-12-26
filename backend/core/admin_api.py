@@ -141,7 +141,10 @@ class ApprovalCountView(APIView):
             .exclude(lead__stage__in=[Lead.STAGE_WON, Lead.STAGE_LOST])
             .count()
         )
-        return Response({"total": n, "quotations": n, "indiamart_overdue": overdue})
+        from sales.models import SalesPaymentCollection
+
+        payments_pending = SalesPaymentCollection.objects.exclude(status=SalesPaymentCollection.STATUS_VERIFIED).count()
+        return Response({"total": n, "quotations": n, "indiamart_overdue": overdue, "payments_pending": payments_pending})
 
 
 # ---------------------------------------------------------------- users & roles

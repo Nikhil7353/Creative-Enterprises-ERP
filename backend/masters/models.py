@@ -1,6 +1,8 @@
 from decimal import Decimal
+from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 
 class Unit(models.Model):
@@ -134,7 +136,8 @@ class Product(models.Model):
 
     code = models.CharField(max_length=40, unique=True)
     name = models.CharField(max_length=200)
-    category = models.CharField(max_length=40, choices=CATEGORY_CHOICES, default=CATEGORY_TROLLEY)
+    # Must name an active ProductCategory (checked in ProductSerializer). The constants above are the starting list.
+    category = models.CharField(max_length=60, default=CATEGORY_TROLLEY, db_index=True)
     unit = models.ForeignKey(Unit, on_delete=models.PROTECT, related_name="products")
     default_dimensions = models.CharField(max_length=120, blank=True)
     default_load_capacity = models.CharField(max_length=80, blank=True)
@@ -155,6 +158,50 @@ class Product(models.Model):
 
     def __str__(self) -> str:
         return f"{self.code} - {self.name}"
+
+
+class ProductCategory(models.Model):
+    """Product categories. Sales and the Owner add them from the product form; only the Owner renames or retires one."""
+
+    name = models.CharField(max_length=60, unique=True)
+    is_active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name_plural = "product categories"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class ProductPriceChange(models.Model):
+    """One row each time a product's base selling price changes, so the Owner can see who changed it."""
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="price_changes")
+    old_price_inr = models.DecimalField(max_digits=14, decimal_places=2)
+    new_price_inr = models.DecimalField(max_digits=14, decimal_places=2)
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    changed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-changed_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.product.code}: {self.old_price_inr} -> {self.new_price_inr}"
 
 
 class ProductImage(models.Model):
