@@ -43,10 +43,10 @@ from .scoping import (
 )
 
 
-def _check_assignee(user, assignee, what="leads"):
+def _check_assignee(user, assignee, what="leads", field="assigned_to"):
     """A salesperson can only assign work to themselves; the Owner can assign it to anyone."""
     if assignee and assignee != user and not sees_all_sales(user):
-        raise ValidationError({"assigned_to": f"Only the Owner can assign {what} to someone else."})
+        raise ValidationError({field: f"Only the Owner can assign {what} to someone else."})
 
 
 def _next_lead_code() -> str:
@@ -199,6 +199,17 @@ class LeadViewSet(viewsets.ModelViewSet):
                     "source": lead.source,
                 },
                 is_demo=False,
+            )
+
+    def perform_destroy(self, instance):
+        if instance.stage in CLOSED_STAGES and not sees_all_sales(self.request.user):
+            raise ValidationError({"detail": f"A {instance.stage} lead is part of your sales history. Only the Owner can delete it."})
+        entity_id, label, stage = instance.id, f"{instance.lead_code} — {instance.title}", instance.stage
+        with transaction.atomic():
+            instance.delete()
+            log_audit(
+                actor=self.request.user, module="sales_crm", entity_type="Lead", entity_id=entity_id,
+                entity_label=label, action="DELETE_LEAD", previous_state=stage, is_demo=False,
             )
 
     def perform_update(self, serializer):
@@ -406,7 +417,14 @@ class FollowUpViewSet(viewsets.ModelViewSet):
             ).order_by("due_date").values_list("due_date", flat=True).first()
             Lead.objects.filter(pk=lead_id, next_followup_date=due_date).update(next_followup_date=next_date)
 
+    def perform_update(self, serializer):
+        new_owner = serializer.validated_data.get("assigned_to")
+        if new_owner != serializer.instance.assigned_to:
+            _check_assignee(self.request.user, new_owner, "follow-ups")
+        serializer.save()
+
     def perform_create(self, serializer):
+        _check_assignee(self.request.user, serializer.validated_data.get("assigned_to"), "follow-ups")
         lead = serializer.validated_data.get("lead")
         extra = {
             "created_by": self.request.user,
@@ -1260,7 +1278,7 @@ class SalesTaskViewSet(viewsets.ModelViewSet):
         return tasks_for(self.request.user, super().get_queryset())
 
     def perform_create(self, serializer):
-        _check_assignee(self.request.user, serializer.validated_data.get("assignee"), "tasks")
+        _check_assignee(self.request.user, serializer.validated_data.get("assignee"), "tasks", "assignee")
         with transaction.atomic():
             extra = {
                 "task_key": _next_task_key(),
@@ -1284,6 +1302,9 @@ class SalesTaskViewSet(viewsets.ModelViewSet):
             )
 
     def perform_update(self, serializer):
+        new_owner = serializer.validated_data.get("assignee")
+        if new_owner != serializer.instance.assignee:
+            _check_assignee(self.request.user, new_owner, "tasks", "assignee")
         prev_status = serializer.instance.status
         new_status = serializer.validated_data.get("status", prev_status)
         extra = {}

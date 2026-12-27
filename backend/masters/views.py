@@ -72,8 +72,16 @@ class CustomerViewSet(_AuditedMasterMixin, viewsets.ModelViewSet):
     serializer_class = CustomerSerializer
     permission_classes = [RoleRequiredPermission]
     allowed_roles = [ROLE_OWNER, ROLE_SALES]
+    action_roles = {"destroy": [ROLE_OWNER]}
     filterset_fields = ["company_type", "is_active", "city"]
     search_fields = ["code", "name", "city", "contact_person", "industry_segment", "gstin"]
+
+    def _check_credit_limit(self, serializer):
+        """How much credit a company gets is the Owner's decision."""
+        limit = serializer.validated_data.get("credit_limit_inr")
+        current = serializer.instance.credit_limit_inr if serializer.instance else 0
+        if limit is not None and limit != current and not user_has_any_role(self.request.user, [ROLE_OWNER]):
+            raise ValidationError({"credit_limit_inr": "Only the Owner can set a credit limit."})
 
     @action(detail=False, methods=["get"], url_path="lookup")
     def lookup(self, request):
@@ -100,6 +108,7 @@ class CustomerViewSet(_AuditedMasterMixin, viewsets.ModelViewSet):
             raise ValidationError({"detail": "This company is used by other records and cannot be deleted."}) from exc
 
     def perform_create(self, serializer):
+        self._check_credit_limit(serializer)
         extra = {"is_demo": False}
         if not serializer.validated_data.get("assigned_to"):
             extra["assigned_to"] = self.request.user
@@ -116,6 +125,7 @@ class CustomerViewSet(_AuditedMasterMixin, viewsets.ModelViewSet):
         )
 
     def perform_update(self, serializer):
+        self._check_credit_limit(serializer)
         obj = serializer.save()
         log_audit(
             actor=self.request.user,

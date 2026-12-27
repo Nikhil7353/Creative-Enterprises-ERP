@@ -12,6 +12,27 @@ from projects.models import compute_timing_state
 from .models import FollowUp, Lead, LeadProduct, LeadSource, SalesContact, SalesPaymentCollection, SalesTask, SalesTaskComment
 
 
+def check_links_in_scope(serializer, attrs):
+    """A lead or contact being linked must be one this user can already see. Links that were there before stay."""
+    request = serializer.context.get("request")
+    if request is None:
+        return
+    errors = {}
+    for field, visible, model in (("lead", leads_for, Lead), ("contact", contacts_for, SalesContact)):
+        obj = attrs.get(field)
+        if obj is None or (serializer.instance and getattr(serializer.instance, f"{field}_id") == obj.pk):
+            continue
+        if not visible(request.user, model.objects.filter(pk=obj.pk)).exists():
+            errors[field] = f"That {field} is not in your list."
+    extra = {c.pk for c in attrs.get("additional_contacts") or []}
+    if extra and serializer.instance:
+        extra -= set(serializer.instance.additional_contacts.values_list("pk", flat=True))
+    if extra and contacts_for(request.user, SalesContact.objects.filter(pk__in=extra)).count() != len(extra):
+        errors["additional_contacts"] = "One of these contacts is not in your list."
+    if errors:
+        raise serializers.ValidationError(errors)
+
+
 class SalesContactSerializer(serializers.ModelSerializer):
     company_name = serializers.SerializerMethodField()
     company_name_text = serializers.CharField(required=False, allow_blank=True)
@@ -223,6 +244,11 @@ class LeadSerializer(serializers.ModelSerializer):
             "created_at", "updated_at",
         ]
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        check_links_in_scope(self, attrs)
+        return attrs
+
     def to_internal_value(self, data):
         data = data.dict() if hasattr(data, "dict") else data.copy()
         for field_name in ("additional_contacts", "product_lines"):
@@ -407,6 +433,11 @@ class FollowUpSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["completed_at", "created_at", "updated_at"]
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        check_links_in_scope(self, attrs)
+        return attrs
+
     def get_company_name(self, obj):
         if obj.company:
             return obj.company.name
@@ -571,6 +602,11 @@ class SalesTaskSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["task_key", "reporter", "completed_at", "created_at", "updated_at"]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        check_links_in_scope(self, attrs)
+        return attrs
 
     def get_assignee_name(self, obj):
         if not obj.assignee:

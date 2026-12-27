@@ -279,6 +279,7 @@ class SalesCRMAndRBACTests(TestCase):
             company_type=customer.company_type,
             full_name="Document Lead Contact",
             phone="9890000003",
+            created_by=User.objects.get(username="sales"),
         )
 
         with TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):

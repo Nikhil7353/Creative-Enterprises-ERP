@@ -553,7 +553,8 @@ export function SalesTasksPage() {
 
   const assigneeOptions = [
     { value: '', label: 'Nobody yet' },
-    ...users.map((u) => ({ value: String(u.id), label: u.id === user?.id ? `${u.full_name} (me)` : u.full_name, badge: u.primary_role })),
+    // Only the Owner can give work to someone else; the person already on the task stays visible.
+    ...users.filter((u) => isOwner || u.id === user?.id || String(u.id) === form.assignee).map((u) => ({ value: String(u.id), label: u.id === user?.id ? `${u.full_name} (me)` : u.full_name, badge: u.primary_role })),
   ];
   const leadOptions = [
     { value: '', label: 'No lead' },

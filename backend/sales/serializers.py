@@ -71,6 +71,7 @@ class QuotationSerializer(serializers.ModelSerializer):
             "rejection_reason",
             "rejected_by",
             "rejected_at",
+            "created_by",
         ]
 
     def validate_extra_lines(self, value):

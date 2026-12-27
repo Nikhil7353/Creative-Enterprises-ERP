@@ -13,7 +13,7 @@ from masters.models import Item, Unit
 from projects.models import Project
 from .models import BOM, BOMLine, BOMOperation, Quotation, SalesOrder
 from .quotation_document import quotation_document
-from .scoping import quotations_for
+from .scoping import orders_for, quotations_for
 from .serializers import BOMSerializer, QuotationSerializer, SalesOrderDetailSerializer, SalesOrderListSerializer
 
 
@@ -66,6 +66,10 @@ class QuotationViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         return quotations_for(self.request.user, super().get_queryset())
     search_fields = ["quote_number", "title", "customer__name", "project__project_code"]
+    REVISION_FIELDS = (
+        "title", "quantity", "dimensions", "load_capacity", "finish", "wheel_details", "estimated_material_cost_inr",
+        "estimated_labor_cost_inr", "estimated_outside_processing_cost_inr", "selling_price_inr", "promised_delivery_date", "notes",
+    )
 
     def perform_update(self, serializer):
         # Once submitted, a quote is locked: the Owner approves exactly what Sales sent.
@@ -123,6 +127,11 @@ class QuotationViewSet(viewsets.ModelViewSet):
             raise ValidationError({"detail": f"Only an Approved or Accepted quotation can be revised (this one is {orig.status})."})
         if getattr(orig, "converted_order", None) is not None:
             raise ValidationError({"detail": f"{orig.quote_number} v{orig.version} is already a Sales Order, so it cannot be revised."})
+        # The new values go through the same checks as the quotation form.
+        sent = {f: request.data[f] for f in self.REVISION_FIELDS if request.data.get(f) not in (None, "")}
+        checked = QuotationSerializer(orig, data=sent, partial=True, context=self.get_serializer_context())
+        checked.is_valid(raise_exception=True)
+        new = checked.validated_data
         with transaction.atomic():
             latest_ver = Quotation.objects.filter(quote_number=orig.quote_number).order_by("-version").first().version
             if latest_ver != orig.version:
@@ -139,19 +148,8 @@ class QuotationViewSet(viewsets.ModelViewSet):
                 requirement=orig.requirement,
                 customer=orig.customer,
                 product=orig.product,
-                title=request.data.get("title", orig.title),
-                quantity=Decimal(str(request.data.get("quantity", orig.quantity))),
                 unit=orig.unit,
-                dimensions=request.data.get("dimensions", orig.dimensions),
-                load_capacity=request.data.get("load_capacity", orig.load_capacity),
-                finish=request.data.get("finish", orig.finish),
-                wheel_details=request.data.get("wheel_details", orig.wheel_details),
-                estimated_material_cost_inr=Decimal(str(request.data.get("estimated_material_cost_inr", orig.estimated_material_cost_inr))),
-                estimated_labor_cost_inr=Decimal(str(request.data.get("estimated_labor_cost_inr", orig.estimated_labor_cost_inr))),
-                estimated_outside_processing_cost_inr=Decimal(str(request.data.get("estimated_outside_processing_cost_inr", orig.estimated_outside_processing_cost_inr))),
-                selling_price_inr=Decimal(str(request.data.get("selling_price_inr", orig.selling_price_inr))),
-                promised_delivery_date=request.data.get("promised_delivery_date") or orig.promised_delivery_date,
-                notes=request.data.get("notes", orig.notes),
+                **{f: new.get(f, getattr(orig, f)) for f in self.REVISION_FIELDS},
                 **{f: getattr(orig, f) for f in Quotation.PRINT_FIELDS},
                 created_by=request.user,
                 is_demo=orig.is_demo,
@@ -308,6 +306,7 @@ class QuotationViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def convert_to_order(self, request, pk=None):
+        self.get_object()  # 404 for a colleague's quotation
         with transaction.atomic():
             quote = Quotation.objects.select_for_update(of=("self",)).select_related("project", "customer", "product", "unit", "requirement").get(pk=pk)
             if quote.status != Quotation.STATUS_ACCEPTED:
@@ -369,9 +368,13 @@ class QuotationViewSet(viewsets.ModelViewSet):
 class SalesOrderViewSet(viewsets.ModelViewSet):
     queryset = SalesOrder.objects.select_related("project", "customer", "product", "unit", "source_quotation").all()
     permission_classes = [RoleRequiredPermission]
-    allowed_roles = [ROLE_OWNER, ROLE_SALES]
+    # Orders come from an accepted quotation (convert_to_order). Only the Owner may change or delete one.
+    allowed_roles = [ROLE_OWNER]
     filterset_fields = ["project", "customer", "status"]
     search_fields = ["order_number", "title", "customer__name", "project__project_code"]
+
+    def get_queryset(self):
+        return orders_for(self.request.user, super().get_queryset())
 
     def get_serializer_class(self):
         if self.action == "retrieve":

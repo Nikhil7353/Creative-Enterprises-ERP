@@ -155,6 +155,8 @@ SIMPLE_JWT = {
 
 # Built React app, served by Django on the hosted site. In development Vite serves it instead.
 FRONTEND_DIST = BASE_DIR.parent / "frontend" / "dist"
+# Kept apart from DEBUG because Django's test runner always turns DEBUG off.
+HOSTED = not DEBUG
 
 if not DEBUG:
     MIDDLEWARE.insert(MIDDLEWARE.index("django.middleware.security.SecurityMiddleware") + 1, "whitenoise.middleware.WhiteNoiseMiddleware")

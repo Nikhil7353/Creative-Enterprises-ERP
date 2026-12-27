@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ChevronRight, Copy, Edit2, Eye, Globe, Mail, MoreVertical, PhoneCall, Plus, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../api/client';
+import { isOwner } from '../../config/rbac';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import {
   DataTable,
@@ -113,6 +115,8 @@ export function SalesCompaniesPage() {
   const [selected, setSelected] = useState<CompanyItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<CompanyItem | null>(null);
+  const { user } = useAuth();
+  const ownerView = isOwner(user);
   const [form, setForm] = useState<CompanyForm>({ ...emptyCompany });
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -729,8 +733,8 @@ export function SalesCompaniesPage() {
                 <input id="company-tax-name" className="input" value={form.tax_name} onChange={(e) => updateForm({ tax_name: e.target.value })} />
               </div>
               <div className={`field${formErrors.credit_limit_inr ? ' has-error' : ''}`}>
-                <label htmlFor="company-credit">Credit limit (₹)</label>
-                <input id="company-credit" type="number" step="0.01" min="0" className="input num" value={form.credit_limit_inr} onChange={(e) => updateForm({ credit_limit_inr: e.target.value })} />
+                <label htmlFor="company-credit">Credit limit (₹){!ownerView && <span className="field-optional"> (set by the Owner)</span>}</label>
+                <input id="company-credit" type="number" step="0.01" min="0" className="input num" disabled={!ownerView} value={form.credit_limit_inr} onChange={(e) => updateForm({ credit_limit_inr: e.target.value })} />
                 <FieldError message={formErrors.credit_limit_inr} />
               </div>
             </div>
@@ -803,14 +807,14 @@ export function SalesCompaniesPage() {
           <button type="button" className="lead-action-item" role="menuitem" onClick={() => openEdit(actionMenu.company)}>
             <Edit2 size={16} /><span className="lead-action-label">Edit company</span>
           </button>
-          <button
+          {ownerView && <button
             type="button"
             className="lead-action-item lead-action-item-danger lead-action-group-start"
             role="menuitem"
             onClick={() => { setDeleteTarget(actionMenu.company); setActionMenu(null); }}
           >
             <Trash2 size={16} /><span className="lead-action-label">Delete company</span>
-          </button>
+          </button>}
         </div>
       )}
 

@@ -17,7 +17,7 @@ urlpatterns = [
     path("api/finance/", include("finance.urls")),
 ]
 
-if settings.DEBUG:
+if not settings.HOSTED:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 else:
     from .live import after_api, before_api
