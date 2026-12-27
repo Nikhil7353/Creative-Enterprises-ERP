@@ -743,6 +743,10 @@ export interface IndiaMartSettingsData {
   sync_interval_minutes: number;
   alert_after_hours: number;
   assignment_pool: number[];
+  assignment_mode: 'week' | 'lead';
+  week_start_day: number;
+  week_person: number | null;
+  week_plan: Array<{ start: string; end: string; name: string }>;
   pool_options: Array<{ id: number; name: string; username: string }>;
   next_assignee_name: string;
   last_synced_at: string | null;

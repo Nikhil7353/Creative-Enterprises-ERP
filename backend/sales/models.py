@@ -717,6 +717,10 @@ class SalesTaskComment(models.Model):
 class IndiaMartSettings(models.Model):
     """Single row holding the IndiaMART Lead Manager connection and lead routing rules."""
 
+    MODE_WEEK = "week"
+    MODE_LEAD = "lead"
+    MODE_CHOICES = [(MODE_WEEK, "One person per week"), (MODE_LEAD, "One lead each, in turn")]
+
     crm_key = models.CharField(max_length=200, blank=True)
     is_enabled = models.BooleanField(default=False)
     test_mode = models.BooleanField(default=True)
@@ -726,6 +730,17 @@ class IndiaMartSettings(models.Model):
         settings.AUTH_USER_MODEL,
         blank=True,
         related_name="indiamart_pools",
+    )
+    assignment_mode = models.CharField(max_length=8, choices=MODE_CHOICES, default=MODE_WEEK)
+    # Weekly turns: week_first has the week starting on week_anchor; the pool takes turns from there.
+    week_start_day = models.PositiveSmallIntegerField(default=0)  # 0 = Monday … 6 = Sunday, chosen by the Owner
+    week_anchor = models.DateField(null=True, blank=True)
+    week_first = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
     )
     last_assigned = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -759,12 +774,14 @@ class IndiaMartEnquiry(models.Model):
     REASON_REPEAT_BUYER = "repeat_buyer"
     REASON_OPEN_LEAD = "open_lead"
     REASON_ROUND_ROBIN = "round_robin"
+    REASON_WEEKLY = "weekly"
     REASON_NO_POOL = "no_pool"
     REASON_MANUAL = "manual"
     REASON_CHOICES = [
         (REASON_REPEAT_BUYER, "Repeat buyer"),
         (REASON_OPEN_LEAD, "Joined open lead"),
         (REASON_ROUND_ROBIN, "Round-robin"),
+        (REASON_WEEKLY, "Weekly turn"),
         (REASON_NO_POOL, "Waiting for Owner"),
         (REASON_MANUAL, "Reassigned by Owner"),
     ]

@@ -83,6 +83,9 @@ function StatusCell({ row, now }: { row: IndiaMartEnquiryRow; now: number }) {
   );
 }
 
+const WEEK_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const weekDay = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+
 export function AdminIndiaMartPage() {
   const { showSuccess, showError } = useToast();
   const [settings, setSettings] = useState<IndiaMartSettingsData | null>(null);
@@ -223,6 +226,7 @@ export function AdminIndiaMartPage() {
 
   const s = settings;
   const pool = new Set(s?.assignment_pool || []);
+  const weekly = s?.assignment_mode !== 'lead';
   const hours = s?.alert_after_hours ?? 2;
   const live = Boolean(s && !s.test_mode);
 
@@ -474,10 +478,64 @@ export function AdminIndiaMartPage() {
             <ol className="im-rules">
               <li><strong>Repeat buyer</strong> goes to the salesperson who handled them before.</li>
               <li><strong>Same buyer, open lead</strong>: the enquiry is added to that lead.</li>
-              <li><strong>New buyer</strong> goes to the next person below, in turn.</li>
+              <li><strong>New buyer</strong> {weekly ? 'goes to the person whose week it is.' : 'goes to the next person below, in turn.'}</li>
             </ol>
+            <div className="im-setting">
+              <div>
+                <div className="im-setting-label">New buyers go</div>
+                <div className="im-setting-help">{weekly ? 'One person gets every new lead for the whole week.' : 'One lead each, turn by turn.'}</div>
+              </div>
+              <SelectDropdown
+                value={weekly ? 'week' : 'lead'}
+                onChange={(v) => patch({ assignment_mode: v }, 'mode', v === 'week' ? 'New leads now go week by week.' : 'New leads now go one by one.')}
+                ariaLabel="How new buyers are shared" highlightWhenSet={false}
+                minWidth={170}
+                options={[{ value: 'week', label: 'Week by week' }, { value: 'lead', label: 'One by one' }]}
+              />
+            </div>
+            {weekly && s && (
+              <div className="im-setting">
+                <div>
+                  <div className="im-setting-label">Week starts on</div>
+                  <div className="im-setting-help">The next person takes over on this day.</div>
+                </div>
+                <SelectDropdown
+                  value={String(s.week_start_day)}
+                  onChange={(v) => patch({ week_start_day: Number(v) }, 'weekday', `The week now starts on ${WEEK_DAYS[Number(v)]}.`)}
+                  ariaLabel="Day the week starts on" highlightWhenSet={false}
+                  minWidth={170}
+                  options={WEEK_DAYS.map((label, i) => ({ value: String(i), label }))}
+                />
+              </div>
+            )}
+            {weekly && s && s.week_plan.length > 0 && (
+              <>
+                <div className="im-setting">
+                  <div>
+                    <div className="im-setting-label">This week</div>
+                    <div className="im-setting-help">Change it if someone is on leave. The turns carry on from here.</div>
+                  </div>
+                  <SelectDropdown
+                    value={String(s.week_person ?? '')}
+                    onChange={(v) => patch({ week_person: Number(v) }, 'week', 'This week’s person changed.')}
+                    ariaLabel="Who gets new leads this week" highlightWhenSet={false}
+                    minWidth={170}
+                    options={s.pool_options.filter((p) => pool.has(p.id)).map((p) => ({ value: String(p.id), label: p.name }))}
+                  />
+                </div>
+                <ol className="im-weeks" aria-label="Whose week it is">
+                  {s.week_plan.map((w, i) => (
+                    <li key={w.start}>
+                      <span className="num">{weekDay(w.start)} – {weekDay(w.end)}</span>
+                      <strong>{w.name}</strong>
+                      {i === 0 && <span className="im-next">This week</span>}
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
             <fieldset className="im-pool">
-              <legend>Round-robin pool</legend>
+              <legend>Who takes turns</legend>
               {(s?.pool_options || []).length === 0 && <div className="im-setting-help">No active Sales users. Add them in <Link to="/admin/users">Users &amp; Roles</Link>.</div>}
               {(s?.pool_options || []).map((p) => (
                 <label key={p.id} className={`im-pool-option ${pool.has(p.id) ? 'checked' : ''}`}>
@@ -493,7 +551,7 @@ export function AdminIndiaMartPage() {
                     }}
                   />
                   <span>{p.name}</span>
-                  {s?.next_assignee_name === p.name && pool.has(p.id) && <span className="im-next">Next</span>}
+                  {!weekly && s?.next_assignee_name === p.name && pool.has(p.id) && <span className="im-next">Next</span>}
                 </label>
               ))}
               {s && s.assignment_pool.length === 0 && (s.pool_options || []).length > 0 && (
@@ -508,7 +566,7 @@ export function AdminIndiaMartPage() {
               <SelectDropdown
                 value={String(hours)}
                 onChange={(v) => patch({ alert_after_hours: Number(v) }, 'alert', `Alert after ${v} h.`)}
-                ariaLabel="Alert after"
+                ariaLabel="Alert after" highlightWhenSet={false}
                 minWidth={110}
                 options={ALERT_HOURS.map((h) => ({ value: String(h), label: `${h} hour${h === 1 ? '' : 's'}${h === 2 ? ' (recommended)' : ''}` }))}
               />
