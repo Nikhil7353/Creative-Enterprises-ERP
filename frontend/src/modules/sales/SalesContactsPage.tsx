@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Copy,
   Edit2,
+  Info,
   LayoutGrid,
   List,
   Mail,
@@ -146,6 +147,7 @@ export function SalesContactsPage() {
   const [viewMode, setViewMode] = useState<'CARDS' | 'TABLE'>('CARDS');
   const [typeFilter, setTypeFilter] = useState<'ALL' | CompanyType>('ALL');
   const [search, setSearch] = useState('');
+  const [hintOpen, setHintOpen] = useState(false);
 
   const [selected, setSelected] = useState<SalesContactItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -564,27 +566,49 @@ export function SalesContactsPage() {
           )
         }
         actions={
-          <Link to="/sales/leads?new=1" className="btn btn-primary">
-            <Plus size={16} />
-            <span>New Lead</span>
-          </Link>
+          <>
+            <span className="page-heading-hint">
+              <button
+                type="button"
+                className="page-heading-info"
+                aria-label="How to add a contact"
+                aria-expanded={hintOpen}
+                aria-controls="contact-add-hint"
+                onClick={() => setHintOpen((v) => !v)}
+                onBlur={() => setHintOpen(false)}
+                onKeyDown={(e) => { if (e.key === 'Escape') setHintOpen(false); }}
+              >
+                <Info size={16} aria-hidden="true" />
+              </button>
+              {hintOpen && (
+                <span id="contact-add-hint" role="note" className="page-heading-hint-pop">
+                  To add a contact, create a lead: <strong>New Lead → Primary contact → Add New Contact</strong>.
+                </span>
+              )}
+            </span>
+            <Link to="/sales/leads?new=1" className="btn btn-primary">
+              <Plus size={16} />
+              <span>New Lead</span>
+            </Link>
+          </>
         }
       />
 
       {error && <ErrorBanner message={error} onRetry={loadData} />}
 
-      <TabPills
-        ariaLabel="Contact segments"
-        active={typeFilter}
-        onChange={setTypeFilter}
-        items={[
-          { key: 'ALL', label: 'All Contacts', count: contacts.length },
-          { key: 'Industrial', label: 'Industrial', count: industrialCount },
-          { key: 'Domestic', label: 'Domestic', count: domesticCount },
-        ]}
-      />
-
       <FilterBar
+        tabs={(
+          <TabPills
+            ariaLabel="Contact segments"
+            active={typeFilter}
+            onChange={setTypeFilter}
+            items={[
+              { key: 'ALL', label: 'All Contacts', count: contacts.length },
+              { key: 'Industrial', label: 'Industrial', count: industrialCount },
+              { key: 'Domestic', label: 'Domestic', count: domesticCount },
+            ]}
+          />
+        )}
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search name, company, phone, product…"
@@ -604,10 +628,6 @@ export function SalesContactsPage() {
           </>
         }
       />
-
-      <p className="contact-add-hint">
-        To add a contact, create a lead: <strong>New Lead → Primary contact → Add New Contact</strong>.
-      </p>
 
       {loading ? (
         <LoadingState label="Loading contacts…" />

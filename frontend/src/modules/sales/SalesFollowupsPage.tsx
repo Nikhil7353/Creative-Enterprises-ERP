@@ -740,23 +740,25 @@ export function SalesFollowupsPage() {
 
       {error && <ErrorBanner message={error} onRetry={loadData} />}
 
-      <TabPills
-        ariaLabel="Follow-up queue"
-        active={viewTab}
-        onChange={setViewTab}
-        items={[
-          { key: 'PENDING', label: 'Pending', count: pending.length },
-          { key: 'OVERDUE', label: 'Overdue', count: queues.OVERDUE.length },
-          { key: 'TODAY', label: 'Due today', count: queues.TODAY.length },
-          { key: 'COMPLETED', label: 'Completed', count: queues.COMPLETED.length },
-          { key: 'ALL', label: 'All', count: matching.length },
-        ]}
-      />
-
       <FilterBar
+        tabs={(
+          <TabPills
+            ariaLabel="Follow-up queue"
+            active={viewTab}
+            onChange={setViewTab}
+            items={[
+              { key: 'PENDING', label: 'Pending', count: pending.length },
+              { key: 'OVERDUE', label: 'Overdue', count: queues.OVERDUE.length },
+              { key: 'TODAY', label: 'Due today', count: queues.TODAY.length },
+              { key: 'COMPLETED', label: 'Completed', count: queues.COMPLETED.length },
+              { key: 'ALL', label: 'All', count: matching.length },
+            ]}
+          />
+        )}
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search subject, lead, company, contact, phone…"
+        activeFilters={[period !== 'All Time', dueDate, typeFilter !== 'ALL', pipeline, assignee].filter(Boolean).length}
         filters={
           <>
             <SelectDropdown

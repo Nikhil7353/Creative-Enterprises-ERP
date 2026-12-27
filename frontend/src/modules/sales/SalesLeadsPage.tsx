@@ -455,6 +455,19 @@ export function SalesLeadsPage() {
     setSearchParams(next, { replace: true });
   }, [searchParams, leads, loading]);
 
+  // /sales/leads?stage=Won (from the dashboard cards) opens the table on that stage.
+  useEffect(() => {
+    const stage = searchParams.get('stage');
+    if (!stage) return;
+    if ((STAGES as string[]).includes(stage)) {
+      setViewMode('TABLE');
+      setStageFilter(stage);
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('stage');
+    setSearchParams(next, { replace: true });
+  }, [searchParams]);
+
   // /sales/leads?new=1 opens the New Lead form; &product=<id> (from the Products page)
   // puts that product on the first line, so it waits for the products to load.
   useEffect(() => {
@@ -958,26 +971,26 @@ export function SalesLeadsPage() {
         </div>
       )}
 
-      {viewMode === 'TABLE' && (
-        <TabPills
-          ariaLabel="Lead Stages"
-          active={stageFilter}
-          onChange={setStageFilter}
-          items={[
-            { key: 'ALL', label: 'All Leads', count: leads.length },
-            ...STAGES.map((st) => ({
-              key: st,
-              label: st,
-              count: leads.filter((l) => l.stage === st).length,
-            })),
-          ]}
-        />
-      )}
-
       <FilterBar
+        tabs={viewMode === 'TABLE' ? (
+          <TabPills
+            ariaLabel="Lead Stages"
+            active={stageFilter}
+            onChange={setStageFilter}
+            items={[
+              { key: 'ALL', label: 'All Leads', count: leads.length },
+              ...STAGES.map((st) => ({
+                key: st,
+                label: st,
+                count: leads.filter((l) => l.stage === st).length,
+              })),
+            ]}
+          />
+        ) : undefined}
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search name, company, phone, product..."
+        activeFilters={[typeFilter !== 'ALL', sourceFilter !== 'ALL', ownerFilter !== 'ALL', quickFilter !== 'ALL'].filter(Boolean).length}
         filters={
           <>
             <SelectDropdown

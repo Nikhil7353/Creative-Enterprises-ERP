@@ -1,12 +1,21 @@
-import React from 'react';
-import { Search } from 'lucide-react';
+import React, { useState } from 'react';
+import { Search, SlidersHorizontal } from 'lucide-react';
 
+/**
+ * The search-and-filter box at the top of a list page.
+ * `tabs` (usually a TabPills) sit at the start of the same box, so a page
+ * needs one row for tabs, search and filters instead of two.
+ * On a phone the `filters` fold behind a "Filters" button; search, tabs and
+ * the right-hand slot stay visible.
+ */
 export function FilterBar({
   search,
   onSearchChange,
   searchPlaceholder = 'Search...',
   filters,
   rightSlot,
+  tabs,
+  activeFilters = 0,
   singleRow = false,
 }: {
   search: string;
@@ -14,13 +23,19 @@ export function FilterBar({
   searchPlaceholder?: string;
   filters?: React.ReactNode;
   rightSlot?: React.ReactNode;
+  tabs?: React.ReactNode;
+  /** How many filters are set away from their default; shown on the phone "Filters" button. */
+  activeFilters?: number;
   singleRow?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const panelId = React.useId();
   return (
-    <div className={`card filter-panel${singleRow ? ' filter-panel-single-row' : ''}`} style={{ marginBottom: 16, padding: 12 }}>
-      <div className="row-actions" style={{ justifyContent: 'space-between', gap: 10 }}>
-        <div className="row-actions" style={{ flex: '1 1 320px' }}>
-          <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 340 }}>
+    <div className={`card filter-panel${singleRow ? ' filter-panel-single-row' : ''}${tabs ? ' has-tabs' : ''}`}>
+      <div className="row-actions filter-panel-row">
+        {tabs && <div className="filter-panel-tabs">{tabs}</div>}
+        <div className="row-actions filter-panel-main">
+          <div className="filter-panel-search">
             <Search
               size={15}
               color="#64748b"
@@ -36,9 +51,25 @@ export function FilterBar({
               onChange={(e) => onSearchChange(e.target.value)}
             />
           </div>
-          {filters}
+          {filters && (
+            <button
+              type="button"
+              className={`btn btn-secondary filter-panel-toggle${activeFilters > 0 ? ' is-set' : ''}`}
+              aria-expanded={open}
+              aria-controls={panelId}
+              onClick={() => setOpen((o) => !o)}
+            >
+              <SlidersHorizontal size={15} />
+              <span>{activeFilters > 0 ? `Filters · ${activeFilters}` : 'Filters'}</span>
+            </button>
+          )}
+          {filters && (
+            <div id={panelId} className="filter-panel-more" data-open={open ? 'true' : 'false'}>
+              {filters}
+            </div>
+          )}
         </div>
-        {rightSlot && <div className="row-actions">{rightSlot}</div>}
+        {rightSlot && <div className="row-actions filter-panel-right">{rightSlot}</div>}
       </div>
     </div>
   );

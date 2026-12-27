@@ -8,6 +8,7 @@ import { LoadingState } from './components/ui';
 import { getDefaultRouteForUser } from './config/rbac';
 import { LoginPage } from './pages/LoginPage';
 import { RoleComingSoonPage } from './pages/RoleComingSoonPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 import { SalesDashboardPage } from './modules/sales/SalesDashboardPage';
 import { SalesLeadsPage } from './modules/sales/SalesLeadsPage';
 import { SalesContactsPage } from './modules/sales/SalesContactsPage';
@@ -73,6 +74,7 @@ export default function App() {
             >
               <Route index element={<RoleHomeRedirect />} />
               <Route path="workspace" element={<RoleComingSoonPage />} />
+              <Route path="notifications" element={<NotificationsPage />} />
 
               {/* Admin (Owner only) */}
               <Route path="admin" element={<Navigate to="/admin/overview" replace />} />

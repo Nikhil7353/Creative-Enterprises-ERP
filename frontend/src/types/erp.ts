@@ -374,8 +374,38 @@ export interface SalespersonPerformancePoint {
   won_count_share_pct: number;
 }
 
+export interface DashboardFollowupBrief {
+  id: number;
+  subject: string;
+  company: string;
+  lead: number | null;
+  due_date: string;
+  due_time: string;
+  days_late: number;
+}
+
+/** What needs doing now, for the dashboard's Today panel (ignores the dashboard filters). */
+export interface SalesDashboardToday {
+  overdue_followups: number;
+  oldest_overdue: DashboardFollowupBrief | null;
+  due_today_followups: number;
+  next_followup: DashboardFollowupBrief | null;
+  open_tasks: number;
+  tasks_due_today: number;
+  tasks_late: number;
+  quotations_waiting: number;
+  quotations_waiting_inr: string;
+  first_waiting_quotation: { id: number; ref: string; amount_inr: string; by: string } | null;
+  quotations_sent_back: number;
+  open_quotations: number;
+  open_quotations_inr: string;
+  payments_waiting: number;
+  payments_waiting_inr: string;
+}
+
 export interface SalesDashboardData {
   effective_today: string;
+  today?: SalesDashboardToday;
   filters?: {
     date_range: string;
     date_from: string | null;

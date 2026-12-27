@@ -638,6 +638,60 @@ class SalesActivityNoteView(APIView):
         return Response(AuditLogSerializer(log).data, status=status.HTTP_201_CREATED)
 
 
+def _money(value) -> str:
+    return str((value or Decimal("0.00")).quantize(Decimal("0.01")))
+
+
+def _dashboard_today(user, today):
+    """What needs doing now, for the Today panel. Ignores the dashboard filters on purpose."""
+    from .models import Quotation
+    from .scoping import quotations_for
+
+    pending_fu = followups_for(user, FollowUp.objects.select_related("lead", "lead__company", "company")).filter(
+        status__in=[FollowUp.STATUS_PENDING, FollowUp.STATUS_RESCHEDULED]
+    )
+
+    def _fu(f):
+        if f is None:
+            return None
+        company = (f.company.name if f.company_id else "") or (f.lead.company.name if f.lead_id and f.lead.company_id else "")
+        return {
+            "id": f.id, "subject": f.subject, "company": company, "lead": f.lead_id,
+            "due_date": f.due_date.isoformat(), "due_time": f.due_time or "",
+            "days_late": max(0, (today - f.due_date).days),
+        }
+
+    overdue = pending_fu.filter(due_date__lt=today).order_by("due_date", "due_time")
+    tasks = tasks_for(user, SalesTask.objects.all()).exclude(status=SalesTask.STATUS_DONE)
+    quotes = quotations_for(user, Quotation.objects.exclude(status=Quotation.STATUS_SUPERSEDED))
+    submitted = quotes.filter(status=Quotation.STATUS_SUBMITTED).order_by("submitted_at", "id")
+    first_submitted = submitted.select_related("created_by").first()
+    open_quotes = quotes.filter(status__in=[Quotation.STATUS_DRAFT, Quotation.STATUS_SUBMITTED, Quotation.STATUS_APPROVED])
+    pending_pay = collections_for(user, SalesPaymentCollection.objects.filter(status=SalesPaymentCollection.STATUS_PENDING))
+    return {
+        "overdue_followups": overdue.count(),
+        "oldest_overdue": _fu(overdue.first()),
+        "due_today_followups": pending_fu.filter(due_date=today).count(),
+        "next_followup": _fu(pending_fu.filter(due_date__gte=today).order_by("due_date", "due_time").first()),
+        "open_tasks": tasks.count(),
+        "tasks_due_today": tasks.filter(due_date=today).count(),
+        "tasks_late": tasks.filter(due_date__lt=today).count(),
+        "quotations_waiting": submitted.count(),
+        "quotations_waiting_inr": _money(submitted.aggregate(s=Sum("selling_price_inr"))["s"]),
+        "first_waiting_quotation": {
+            "id": first_submitted.id,
+            "ref": f"{first_submitted.quote_number} v{first_submitted.version}",
+            "amount_inr": _money(first_submitted.selling_price_inr),
+            "by": (first_submitted.created_by.get_full_name() or first_submitted.created_by.username) if first_submitted.created_by else "",
+        } if first_submitted else None,
+        "quotations_sent_back": quotes.filter(status=Quotation.STATUS_DRAFT, created_by=user).exclude(rejection_reason="").count(),
+        "open_quotations": open_quotes.count(),
+        "open_quotations_inr": _money(open_quotes.aggregate(s=Sum("selling_price_inr"))["s"]),
+        "payments_waiting": pending_pay.count(),
+        "payments_waiting_inr": _money(pending_pay.aggregate(s=Sum("amount_inr"))["s"]),
+    }
+
+
 class SalesDashboardView(APIView):
     permission_classes = [RoleRequiredPermission]
     allowed_roles = [ROLE_OWNER, ROLE_SALES]
@@ -692,10 +746,6 @@ class SalesDashboardView(APIView):
             .prefetch_related("product_lines__product")
             .all()
         ))
-        if d_from:
-            leads_qs = leads_qs.filter(created_at__date__gte=d_from)
-        if d_to:
-            leads_qs = leads_qs.filter(created_at__date__lte=d_to)
         if source_filter:
             leads_qs = leads_qs.filter(source=source_filter)
         if company_type_filter:
@@ -706,6 +756,12 @@ class SalesDashboardView(APIView):
             leads_qs = leads_qs.filter(company_id=company_filter)
         if stage_filter:
             leads_qs = leads_qs.filter(stage=stage_filter)
+        # Every filter except the period: won and lost deals count by the day they closed, not the day they came in.
+        base_leads_qs = leads_qs
+        if d_from:
+            leads_qs = leads_qs.filter(created_at__date__gte=d_from)
+        if d_to:
+            leads_qs = leads_qs.filter(created_at__date__lte=d_to)
 
         followups_qs = followups_for(user, FollowUp.objects.select_related("lead", "lead__company", "company", "contact", "assigned_to").all())
         companies_qs = Customer.objects.filter(is_active=True)
@@ -721,10 +777,31 @@ class SalesDashboardView(APIView):
             followups_qs = followups_qs.filter(company_id=company_filter)
             collections_qs = collections_qs.filter(customer_id=company_filter)
             invoices_qs = invoices_qs.filter(sales_order__customer_id=company_filter)
+        if assigned_to_filter:
+            followups_qs = followups_qs.filter(assigned_to_id=assigned_to_filter)
+            collections_qs = collections_qs.filter(recorded_by_id=assigned_to_filter)
+        if d_from:
+            collections_qs = collections_qs.filter(payment_date__gte=d_from)
+        if d_to:
+            collections_qs = collections_qs.filter(payment_date__lte=d_to)
 
         open_leads_qs = leads_qs.exclude(stage__in=[Lead.STAGE_WON, Lead.STAGE_LOST])
-        won_leads_qs = leads_qs.filter(stage=Lead.STAGE_WON)
-        lost_leads_qs = leads_qs.filter(stage=Lead.STAGE_LOST)
+        def _closed_in_period(qs):
+            """Leads closed inside the period; older ones without a close date fall back to their last update."""
+            if not d_from and not d_to:
+                return qs
+            dated = Q(actual_close_date__isnull=False)
+            undated = Q(actual_close_date__isnull=True)
+            if d_from:
+                dated &= Q(actual_close_date__gte=d_from)
+                undated &= Q(updated_at__date__gte=d_from)
+            if d_to:
+                dated &= Q(actual_close_date__lte=d_to)
+                undated &= Q(updated_at__date__lte=d_to)
+            return qs.filter(dated | undated)
+
+        won_leads_qs = _closed_in_period(base_leads_qs.filter(stage=Lead.STAGE_WON))
+        lost_leads_qs = _closed_in_period(base_leads_qs.filter(stage=Lead.STAGE_LOST))
 
         total_count = leads_qs.count()
         total_val = leads_qs.aggregate(s=Sum("estimated_value_inr"))["s"] or Decimal("0.00")
@@ -738,8 +815,8 @@ class SalesDashboardView(APIView):
         summary_strip = {
             "total": {"count": total_count, "value_inr": str(total_val.quantize(Decimal("0.01"))), "pct": 100 if total_count > 0 else 0},
             "open": {"count": open_leads_qs.count(), "value_inr": str(pipeline_val.quantize(Decimal("0.01"))), "pct": _pct(open_leads_qs.count(), total_count)},
-            "lost": {"count": lost_leads_qs.count(), "value_inr": str(lost_val.quantize(Decimal("0.01"))), "pct": _pct(lost_leads_qs.count(), total_count)},
-            "won": {"count": won_leads_qs.count(), "value_inr": str(won_val.quantize(Decimal("0.01"))), "pct": _pct(won_leads_qs.count(), total_count)},
+            "lost": {"count": lost_leads_qs.count(), "value_inr": str(lost_val.quantize(Decimal("0.01"))), "pct": _pct(lost_leads_qs.count(), lost_leads_qs.count() + won_leads_qs.count())},
+            "won": {"count": won_leads_qs.count(), "value_inr": str(won_val.quantize(Decimal("0.01"))), "pct": _pct(won_leads_qs.count(), lost_leads_qs.count() + won_leads_qs.count())},
         }
 
         pending_fu = followups_qs.filter(status__in=[FollowUp.STATUS_PENDING, FollowUp.STATUS_RESCHEDULED])
@@ -754,7 +831,11 @@ class SalesDashboardView(APIView):
 
         stage_breakdown = []
         for stage_val, stage_label in Lead.STAGE_CHOICES:
-            s_qs = leads_qs.filter(stage=stage_val)
+            s_qs = (
+                won_leads_qs if stage_val == Lead.STAGE_WON
+                else lost_leads_qs if stage_val == Lead.STAGE_LOST
+                else leads_qs.filter(stage=stage_val)
+            )
             val = s_qs.aggregate(s=Sum("estimated_value_inr"))["s"] or Decimal("0.00")
             stage_breakdown.append({
                 "stage": stage_val,
@@ -852,9 +933,8 @@ class SalesDashboardView(APIView):
             rec["won_count_share_pct"] = round((rec["won_count"] / total_won_cnt_f) * 100) if total_won_cnt_f > 0 else 0
             salesperson_performance.append(rec)
 
-        my_logs_qs = AuditLog.objects.filter(
-            Q(actor=request.user) | Q(module__in=["sales_crm", "sales"])
-        )
+        # Same rule as the Activity page: a salesperson sees only their own work, the Owner sees everyone's.
+        my_logs_qs = activity_for(user, AuditLog.objects.select_related("actor").order_by("-timestamp", "-id"))
         actor_logs_count = AuditLog.objects.filter(actor=request.user).count()
 
         # --- Tabbed Operational & Breakdown Reports ---
@@ -1090,6 +1170,17 @@ class SalesDashboardView(APIView):
             {"id": c.id, "name": c.name, "company_type": c.company_type}
             for c in Customer.objects.filter(is_active=True).order_by("name")
         ]
+        owner_view = sees_all_sales(user)
+        if not owner_view:
+            # These compare people, so only the Owner gets them.
+            followup_by_person, activity_by_person = [], []
+
+        recent_logs = list(my_logs_qs[:10])
+        fu_ids = [int(r.entity_id) for r in recent_logs if r.entity_type == "FollowUp" and str(r.entity_id).isdigit()]
+        log_context = {"request": request, "followup_leads": {
+            str(fid): lead_id
+            for fid, lead_id in FollowUp.objects.filter(id__in=fu_ids, lead__isnull=False).values_list("id", "lead_id")
+        }}
 
         return Response({
             "effective_today": today.isoformat(),
@@ -1147,7 +1238,8 @@ class SalesDashboardView(APIView):
             "source_breakdown": source_breakdown,
             "upcoming_followups": FollowUpSerializer(upcoming_followups, many=True).data,
             "hot_leads": LeadSerializer(hot_leads, many=True).data,
-            "recent_logs": AuditLogSerializer(my_logs_qs[:10], many=True).data,
+            "recent_logs": AuditLogSerializer(recent_logs, many=True, context=log_context).data,
+            "today": _dashboard_today(user, today),
         })
 
 

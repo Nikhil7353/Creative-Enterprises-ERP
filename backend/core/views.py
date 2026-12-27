@@ -2,6 +2,8 @@ from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import authenticate
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.contrib.auth.models import update_last_login
 from django.contrib.auth.models import User
 from django.db.models import Q, Sum
@@ -66,6 +68,32 @@ class LoginView(APIView):
 class MeView(APIView):
     def get(self, request):
         return Response(UserSummarySerializer(request.user).data)
+
+
+class ChangePasswordView(APIView):
+    """Anyone signed in can change their own password; they must type the current one."""
+
+    def post(self, request):
+        user = request.user
+        current = request.data.get("current_password") or ""
+        new = request.data.get("new_password") or ""
+        if not current or not user.check_password(current):
+            raise ValidationError({"current_password": "That is not your current password."})
+        if not new:
+            raise ValidationError({"new_password": "Enter a new password."})
+        if new == current:
+            raise ValidationError({"new_password": "Choose a password different from the current one."})
+        try:
+            validate_password(new, user)
+        except DjangoValidationError as exc:
+            raise ValidationError({"new_password": list(exc.messages)}) from exc
+        user.set_password(new)
+        user.save(update_fields=["password"])
+        log_audit(
+            actor=user, module="admin", entity_type="User", entity_id=user.id,
+            entity_label=user.username, action="CHANGE_OWN_PASSWORD", is_demo=False,
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class UserListView(APIView):

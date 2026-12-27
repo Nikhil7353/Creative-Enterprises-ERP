@@ -230,6 +230,15 @@ export function SalesTasksPage() {
     loadData();
   }, []);
 
+  // "My tasks" in the profile menu links here with ?mine=1.
+  useEffect(() => {
+    if (searchParams.get('mine') !== '1') return;
+    setScopeTab('MINE');
+    const next = new URLSearchParams(searchParams);
+    next.delete('mine');
+    setSearchParams(next, { replace: true });
+  }, [searchParams]);
+
   // Opened from a link such as the Activity page: ?task=<id> opens that task.
   useEffect(() => {
     const id = searchParams.get('task');
@@ -592,20 +601,22 @@ export function SalesTasksPage() {
 
       {error && <ErrorBanner message={error} onRetry={loadData} />}
 
-      <TabPills
-        ariaLabel="Whose tasks"
-        active={scopeTab}
-        onChange={setScopeTab}
-        items={[
-          { key: 'ALL', label: 'All tasks', count: tasks.length },
-          { key: 'MINE', label: 'Assigned to me', count: user ? tasks.filter((t) => t.assignee === user.id).length : 0 },
-        ]}
-      />
-
       <FilterBar
+        tabs={(
+          <TabPills
+            ariaLabel="Whose tasks"
+            active={scopeTab}
+            onChange={setScopeTab}
+            items={[
+              { key: 'ALL', label: 'All tasks', count: tasks.length },
+              { key: 'MINE', label: 'Assigned to me', count: user ? tasks.filter((t) => t.assignee === user.id).length : 0 },
+            ]}
+          />
+        )}
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search task, TSK number, label, lead, company…"
+        activeFilters={[typeFilter !== 'ALL', priorityFilter !== 'ALL', overdueOnly].filter(Boolean).length}
         filters={
           <>
             <SelectDropdown

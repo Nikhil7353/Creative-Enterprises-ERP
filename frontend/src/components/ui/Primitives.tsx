@@ -198,58 +198,28 @@ export function PageHeader({
   eyebrow?: React.ReactNode;
   meta?: React.ReactNode;
 }) {
+  // One slim line: title, the page summary beside it, the main button on the right.
+  // On a phone the summary drops under the title and the button stays beside it.
   return (
-    <div
-      className="page-heading"
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 16,
-        flexWrap: 'wrap',
-        marginBottom: 16,
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+    <div className="page-heading">
+      <div className="page-heading-title">
         {Icon && (
-          <div
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 12,
-              background: 'linear-gradient(135deg, rgba(37, 99, 235, 0.14) 0%, rgba(59, 130, 246, 0.06) 100%)',
-              border: '1px solid rgba(147, 197, 253, 0.65)',
-              boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 4px 12px rgba(29, 78, 216, 0.08)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#1d4ed8',
-              flexShrink: 0,
-            }}
-          >
-            <Icon size={20} />
+          <div className="page-heading-icon">
+            <Icon size={18} />
           </div>
         )}
         <div style={{ minWidth: 0 }}>
-          {eyebrow && <div style={{ marginBottom: 4 }}>{eyebrow}</div>}
-          <h1
-            style={{
-              margin: 0,
-              fontSize: 20,
-              fontWeight: 800,
-              letterSpacing: '-0.02em',
-              color: '#fff',
-            }}
-          >
-            {title}
-          </h1>
-          {subtitle && (
-            <div style={{ marginTop: 3, fontSize: 13, color: '#eaf7ff', fontWeight: 500 }}>{subtitle}</div>
-          )}
-          {meta && <div style={{ marginTop: 6 }}>{meta}</div>}
+          {eyebrow && <div style={{ marginBottom: 2 }}>{eyebrow}</div>}
+          <h1>{title}</h1>
         </div>
       </div>
-      {actions && <div className="row-actions">{actions}</div>}
+      {(subtitle || meta) && (
+        <div className="page-heading-meta">
+          {subtitle && <span className="page-heading-subtitle">{subtitle}</span>}
+          {meta}
+        </div>
+      )}
+      {actions && <div className="row-actions page-heading-actions">{actions}</div>}
     </div>
   );
 }

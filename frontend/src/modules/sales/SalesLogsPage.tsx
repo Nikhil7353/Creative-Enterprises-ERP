@@ -382,22 +382,22 @@ export function SalesLogsPage() {
 
       {error && <ErrorBanner message={error} onRetry={() => void loadPage()} />}
 
-      {isOwner && (
-        <TabPills
-          ariaLabel="Whose activity"
-          active={scope}
-          onChange={(value) => { setPerson(''); setScope(value); }}
-          items={[
-            { key: 'ALL', label: 'Everyone' },
-            { key: 'MINE', label: 'Mine' },
-          ]}
-        />
-      )}
-
       <FilterBar
+        tabs={isOwner ? (
+          <TabPills
+            ariaLabel="Whose activity"
+            active={scope}
+            onChange={(value) => { setPerson(''); setScope(value); }}
+            items={[
+              { key: 'ALL', label: 'Everyone' },
+              { key: 'MINE', label: 'Mine' },
+            ]}
+          />
+        ) : undefined}
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search lead, task, company, notes…"
+        activeFilters={[typeFilter, person, period !== 'All time', onDay].filter(Boolean).length}
         filters={
           <>
             <SelectDropdown

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  BadgeCheck, CalendarClock, CheckCircle2, Clock3, CopyPlus, FileText, History, Pencil, Plus, Printer, Send, ThumbsUp, Trash2, Undo2, Users,
+  BadgeCheck, CalendarClock, CheckCircle2, Clock3, CopyPlus, History, Pencil, Plus, Printer, Send, ThumbsUp, Trash2, Undo2, Users,
 } from 'lucide-react';
 import { ApiError, api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
@@ -574,10 +574,17 @@ export function SalesQuotationsPage() {
 
   /* ---------- render ---------- */
 
-  const sections: Array<{ id: Section; label: string }> = [
+  const allSections: Array<{ id: Section; label: string }> = [
     { id: 'ALL', label: 'All quotations' }, { id: 'MINE', label: 'My quotations' },
     { id: 'NEW', label: editing ? `Editing ${ref(editing)}` : 'New quotation' }, { id: 'SETTINGS', label: 'Settings' },
   ];
+  const sections = allSections.filter((item) => item.id !== 'NEW' || section === 'NEW'); // the header button opens the form; the tab only shows while it is open
+  const listView = section === 'ALL' || section === 'MINE';
+  const subnav = <nav className="quotation-subnav" aria-label="Quotation pages">
+    {sections.map((item) => <button type="button" key={item.id} className={section === item.id ? 'active' : ''}
+      aria-current={section === item.id ? 'page' : undefined}
+      onClick={() => (item.id === 'NEW' ? (section !== 'NEW' && startNew()) : leaveForm(item.id))}>{item.label}</button>)}
+  </nav>;
   const title = section === 'NEW' ? (editing ? `Edit ${ref(editing)}` : 'New quotation') : section === 'SETTINGS' ? 'Quotation settings' : 'Quotations';
   const statCards: Array<{ key: StatusFilter; label: string; sub?: string }> = [
     { key: '', label: 'All' },
@@ -590,11 +597,12 @@ export function SalesQuotationsPage() {
   return <div className="sales-quotations">
     <PageHeader
       title={title}
-      icon={FileText}
-      meta={section === 'ALL' || section === 'MINE' ? (
-        (ownerView ? waitingForOwner.length : sentBackToMe.length) > 0 && (
+      meta={listView && !loading ? (
           <span className="lead-summary">
-            {ownerView ? (
+            <strong>{baseRows.length === 1 ? '1 quotation' : `${baseRows.length} quotations`}</strong>
+            {' · '}{rupees(baseRows.reduce((s, q) => s + Number(q.selling_price_inr), 0))}
+            {(ownerView ? waitingForOwner.length : sentBackToMe.length) > 0 && ' · '}
+            {(ownerView ? waitingForOwner.length : sentBackToMe.length) === 0 ? null : ownerView ? (
               <button type="button" className="pay-summary-pending" aria-pressed={statusFilter === 'Submitted'}
                 onClick={() => { setSection('ALL'); setStatusFilter((v) => (v === 'Submitted' ? '' : 'Submitted')); }}>
                 {waitingForOwner.length} waiting for your approval ({rupees(waitingForOwner.reduce((s, q) => s + Number(q.selling_price_inr), 0))})
@@ -606,16 +614,12 @@ export function SalesQuotationsPage() {
               </button>
             )}
           </span>
-        )
       ) : undefined}
       actions={section === 'ALL' || section === 'MINE'
         ? <button type="button" className="btn btn-primary" onClick={() => startNew()}><Plus size={15} /> New quotation</button>
         : undefined}
     />
-    <nav className="quotation-subnav" aria-label="Quotation pages">
-      {sections.map((item) => <button type="button" key={item.id} className={section === item.id ? 'active' : ''}
-        onClick={() => (item.id === 'NEW' ? (section !== 'NEW' && startNew()) : leaveForm(item.id))}>{item.label}</button>)}
-    </nav>
+    {!listView && subnav}
     {error && <ErrorBanner message={error} onRetry={loadData} />}
 
     {section === 'NEW' && <form className="card quotation-form" onSubmit={saveQuotation} noValidate>
@@ -745,7 +749,7 @@ export function SalesQuotationsPage() {
     </form>}
 
     {(section === 'ALL' || section === 'MINE') && <>
-      <div className="quotation-stats">{statCards.map((card) => {
+      <div className="quotation-stats stat-strip">{statCards.map((card) => {
         const cardRows = baseRows.filter((quote) => matchesStatus(quote, card.key));
         return <button key={card.key || 'all'} type="button" aria-pressed={statusFilter === card.key}
           className={statusFilter === card.key ? 'selected' : ''} onClick={() => setStatusFilter(card.key)}>
@@ -757,6 +761,8 @@ export function SalesQuotationsPage() {
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search quotation, customer, project, lead…"
+        tabs={subnav}
+        activeFilters={[customerFilter, statusFilter, period !== 'All time' ? period : '', onDay].filter(Boolean).length}
         filters={<>
           <SelectDropdown ariaLabel="Customer" icon={Users} value={customerFilter} defaultValue="" searchable minWidth={170}
             onChange={setCustomerFilter} options={[{ value: '', label: 'Any customer' }, ...customers.map(([id, name]) => ({ value: String(id), label: name }))]} />

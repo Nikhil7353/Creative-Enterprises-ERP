@@ -365,18 +365,19 @@ export function SalesCompaniesPage() {
 
       {error && <ErrorBanner message={error} onRetry={loadCompanies} />}
 
-      <TabPills
-        ariaLabel="Company segments"
-        active={typeTab}
-        onChange={setTypeTab}
-        items={[
-          { key: 'ALL', label: 'All Companies', count: companies.length },
-          { key: 'Industrial', label: 'Industrial', count: industrialCount },
-          { key: 'Domestic', label: 'Domestic', count: domesticCount },
-        ]}
-      />
-
       <FilterBar
+        tabs={(
+          <TabPills
+            ariaLabel="Company segments"
+            active={typeTab}
+            onChange={setTypeTab}
+            items={[
+              { key: 'ALL', label: 'All Companies', count: companies.length },
+              { key: 'Industrial', label: 'Industrial', count: industrialCount },
+              { key: 'Domestic', label: 'Domestic', count: domesticCount },
+            ]}
+          />
+        )}
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search name, code, GSTIN, city, phone…"

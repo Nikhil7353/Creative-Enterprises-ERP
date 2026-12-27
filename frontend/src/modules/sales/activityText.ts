@@ -80,6 +80,7 @@ const TEMPLATES: Record<string, string> = {
   CREATE_USER: 'added user {r}',
   UPDATE_USER: 'changed user {r}',
   RESET_PASSWORD: 'reset the password of {r}',
+  CHANGE_OWN_PASSWORD: 'changed the password of {r}',
   'INDIAMART ENQUIRY': 'received an IndiaMART enquiry: {r}',
   'INDIAMART REASSIGN': 'reassigned IndiaMART lead {r}',
 };

@@ -308,16 +308,30 @@ export function SalesPaymentsPage() {
   const openReceivable = Number(kpis.open_receivables_inr || 0);
   const ref = REFERENCE_LABEL[form.method];
   const sel = selected;
+  const tabPills = (
+    <TabPills
+      ariaLabel="Payments or invoices"
+      active={tab}
+      onChange={setTab}
+      items={[
+        { key: 'PAYMENTS', label: 'Payments received', count: collections.length },
+        { key: 'INVOICES', label: 'Invoices', count: invoices.length },
+      ]}
+    />
+  );
 
   return (
     <div>
       <PageHeader
         title="Payments"
         meta={
-          pending.length > 0 && (
           <span className="lead-summary">
+            <strong>{collections.length === 1 ? '1 payment' : `${collections.length} payments`}</strong>
+            {' · '}{rupees(kpis.sales_collections_inr)} received
+            {openReceivable > 0 && <>{' · '}{rupees(kpis.open_receivables_inr)} due</>}
             {pending.length > 0 && (
               <>
+                {' · '}
                 {isOwner ? (
                   <Link className="pay-summary-pending" to="/admin/receivables">{pending.length} to verify ({rupees(pendingTotal)})</Link>
                 ) : (
@@ -329,7 +343,6 @@ export function SalesPaymentsPage() {
               </>
             )}
           </span>
-          )
         }
         actions={
           <button type="button" className="btn btn-primary" onClick={() => openRecord()}>
@@ -341,7 +354,7 @@ export function SalesPaymentsPage() {
 
       {error && <ErrorBanner message={error} onRetry={loadData} />}
 
-      <div className="kpi-grid pay-kpis">
+      <div className="kpi-grid pay-kpis stat-strip">
         <StatCard
           label="Payments received"
           value={rupees(kpis.sales_collections_inr)}
@@ -379,22 +392,14 @@ export function SalesPaymentsPage() {
         />
       </div>
 
-      <TabPills
-        ariaLabel="Payments or invoices"
-        active={tab}
-        onChange={setTab}
-        items={[
-          { key: 'PAYMENTS', label: 'Payments received', count: collections.length },
-          { key: 'INVOICES', label: 'Invoices', count: invoices.length },
-        ]}
-      />
-
       {tab === 'PAYMENTS' ? (
         <>
           <FilterBar
             search={search}
             onSearchChange={setSearch}
             searchPlaceholder="Search company, receipt, UTR, lead…"
+            tabs={tabPills}
+            activeFilters={[statusFilter, typeFilter, period !== 'All time' ? period : '', onDay].filter(Boolean).length}
             filters={
               <>
                 <SelectDropdown
@@ -550,7 +555,7 @@ export function SalesPaymentsPage() {
               <ProgressMeter value={paidNum} max={Math.max(1, invoicedNum)} color="#15803d" height={8} />
             </div>
           )}
-          <FilterBar search={search} onSearchChange={setSearch} searchPlaceholder="Search invoice, company, order…" />
+          <FilterBar search={search} onSearchChange={setSearch} searchPlaceholder="Search invoice, company, order…" tabs={tabPills} />
           <DataTable<InvoiceRow>
             rows={visibleInvoices}
             rowKey={(inv) => inv.id}
