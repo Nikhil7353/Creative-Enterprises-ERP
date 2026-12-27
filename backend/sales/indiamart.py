@@ -20,7 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
@@ -264,8 +264,50 @@ def buyer_owner(contact: SalesContact):
     return None
 
 
+DEFAULT_WEEK_ANCHOR = date(2026, 12, 28)  # used until the Owner picks whose week it is
+
+
+def week_start(day: date, settings: IndiaMartSettings) -> date:
+    """First day of the week this day falls in. The Owner chooses which weekday a week starts on."""
+    return day - timedelta(days=(day.weekday() - settings.week_start_day) % 7)
+
+
+def today_ist() -> date:
+    return timezone.now().astimezone(IST).date()
+
+
+def active_pool(settings: IndiaMartSettings) -> list:
+    return list(settings.assignment_pool.filter(is_active=True).order_by("id"))
+
+
+def week_person(settings: IndiaMartSettings, day: date | None = None):
+    """Whose week it is on this day."""
+    pool = active_pool(settings)
+    if not pool:
+        return None
+    start = next((i for i, u in enumerate(pool) if u.id == settings.week_first_id), 0)
+    anchor = week_start(settings.week_anchor or DEFAULT_WEEK_ANCHOR, settings)
+    weeks = (week_start(day or today_ist(), settings) - anchor).days // 7
+    return pool[(start + weeks) % len(pool)]
+
+
+def set_week_person(settings: IndiaMartSettings, user) -> None:
+    """Give the current week to this person; the turns carry on from here."""
+    settings.week_anchor = week_start(today_ist(), settings)
+    settings.week_first = user
+
+
+def pick_assignee(settings: IndiaMartSettings, query_time=None):
+    """Who gets a new buyer. A weekly lead goes by when the buyer enquired, even if it is fetched after the week ends."""
+    if settings.assignment_mode == IndiaMartSettings.MODE_LEAD:
+        return next_in_pool(settings)
+    now = timezone.now()
+    recent = query_time and now - timedelta(days=7) <= query_time <= now
+    return week_person(settings, (query_time if recent else now).astimezone(IST).date())
+
+
 def next_in_pool(settings: IndiaMartSettings):
-    pool = [u for u in settings.assignment_pool.filter(is_active=True).order_by("id")]
+    pool = active_pool(settings)
     if not pool:
         return None
     last_id = settings.last_assigned_id
@@ -346,9 +388,10 @@ def import_enquiry(row: dict, settings: IndiaMartSettings, *, is_test: bool) -> 
             assignee = owner
             enquiry.assignment_reason = IndiaMartEnquiry.REASON_REPEAT_BUYER
         else:
-            assignee = next_in_pool(settings)
+            assignee = pick_assignee(settings, enquiry.query_time)
             if assignee:
-                enquiry.assignment_reason = IndiaMartEnquiry.REASON_ROUND_ROBIN
+                weekly = settings.assignment_mode == IndiaMartSettings.MODE_WEEK
+                enquiry.assignment_reason = IndiaMartEnquiry.REASON_WEEKLY if weekly else IndiaMartEnquiry.REASON_ROUND_ROBIN
                 settings.last_assigned = assignee
                 settings.save(update_fields=["last_assigned", "updated_at"])
             else:

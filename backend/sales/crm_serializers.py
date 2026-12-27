@@ -4,9 +4,33 @@ from decimal import Decimal
 from django.db.models import Q
 from rest_framework import serializers
 
+from .phone import find_contact_by_phone, is_valid_phone, last10
+from .scoping import contacts_for, leads_for
+
 from core.models import get_effective_today
 from projects.models import compute_timing_state
-from .models import FollowUp, Lead, LeadProduct, SalesContact, SalesPaymentCollection, SalesTask, SalesTaskComment
+from .models import FollowUp, Lead, LeadProduct, LeadSource, SalesContact, SalesPaymentCollection, SalesTask, SalesTaskComment
+
+
+def check_links_in_scope(serializer, attrs):
+    """A lead or contact being linked must be one this user can already see. Links that were there before stay."""
+    request = serializer.context.get("request")
+    if request is None:
+        return
+    errors = {}
+    for field, visible, model in (("lead", leads_for, Lead), ("contact", contacts_for, SalesContact)):
+        obj = attrs.get(field)
+        if obj is None or (serializer.instance and getattr(serializer.instance, f"{field}_id") == obj.pk):
+            continue
+        if not visible(request.user, model.objects.filter(pk=obj.pk)).exists():
+            errors[field] = f"That {field} is not in your list."
+    extra = {c.pk for c in attrs.get("additional_contacts") or []}
+    if extra and serializer.instance:
+        extra -= set(serializer.instance.additional_contacts.values_list("pk", flat=True))
+    if extra and contacts_for(request.user, SalesContact.objects.filter(pk__in=extra)).count() != len(extra):
+        errors["additional_contacts"] = "One of these contacts is not in your list."
+    if errors:
+        raise serializers.ValidationError(errors)
 
 
 class SalesContactSerializer(serializers.ModelSerializer):
@@ -15,6 +39,7 @@ class SalesContactSerializer(serializers.ModelSerializer):
     company_code = serializers.CharField(source="company.code", default="", read_only=True)
     created_by_name = serializers.SerializerMethodField()
     leads_count = serializers.SerializerMethodField()
+    product_names = serializers.SerializerMethodField()
     full_name = serializers.CharField(required=False)
 
     class Meta:
@@ -54,12 +79,32 @@ class SalesContactSerializer(serializers.ModelSerializer):
             "created_by",
             "created_by_name",
             "leads_count",
+            "product_names",
             "created_at",
             "updated_at",
         ]
         read_only_fields = ["created_by", "created_at", "updated_at"]
 
     def validate(self, attrs):
+        for field in ("phone", "whatsapp", "alternate_phone_1", "alternate_phone_2"):
+            value = (attrs.get(field) or "").strip()
+            if value and not is_valid_phone(value):
+                raise serializers.ValidationError({field: "Enter a valid phone number: 10 digits, with optional +91 or 0."})
+        phone = (attrs.get("phone") or "").strip()
+        if phone and (self.instance is None or last10(phone) != last10(self.instance.phone)):
+            existing = find_contact_by_phone(
+                SalesContact.objects.all(), phone, exclude_id=getattr(self.instance, "id", None)
+            )
+            if existing:
+                request = self.context.get("request")
+                visible = request and contacts_for(request.user, SalesContact.objects.filter(pk=existing.pk)).exists()
+                error = {"phone": "This mobile number is already saved as a contact."}
+                if visible:
+                    error = {
+                        "phone": f"This mobile number is already saved for {existing.full_name}.",
+                        "existing_contact_id": existing.id,
+                    }
+                raise serializers.ValidationError(error)
         if attrs.get("company"):
             attrs["company_name_text"] = ""
         if "first_name" in attrs or "last_name" in attrs:
@@ -89,18 +134,37 @@ class SalesContactSerializer(serializers.ModelSerializer):
             return ""
         return obj.created_by.get_full_name() or obj.created_by.username
 
+    def get_product_names(self, obj):
+        """Products on this contact's leads, limited to leads the user may see (set by the viewset)."""
+        names = []
+        for ld in [*getattr(obj, "visible_leads", []), *getattr(obj, "visible_additional_leads", [])]:
+            line_names = [line.display_name for line in ld.product_lines.all()]
+            for name in [ld.product.name if ld.product else "", *line_names]:
+                if name and name not in names:
+                    names.append(name)
+        return names
+
     def get_leads_count(self, obj):
         return Lead.objects.filter(Q(contact=obj) | Q(additional_contacts=obj)).distinct().count()
 
 
 class LeadProductSerializer(serializers.ModelSerializer):
     product_code = serializers.CharField(source="product.code", default="", read_only=True)
-    product_name = serializers.CharField(source="product.name", default="", read_only=True)
+    # The catalogue name, or the typed custom item, so every screen can show one name.
+    product_name = serializers.CharField(source="display_name", read_only=True)
+    custom_name = serializers.CharField(max_length=200, required=False, allow_blank=True, trim_whitespace=True)
 
     class Meta:
         model = LeadProduct
-        fields = ["id", "product", "product_code", "product_name", "quantity"]
+        fields = ["id", "product", "product_code", "product_name", "custom_name", "quantity"]
         read_only_fields = ["id"]
+
+    def validate(self, attrs):
+        if attrs.get("product"):
+            attrs["custom_name"] = ""
+        elif not attrs.get("custom_name"):
+            raise serializers.ValidationError("Pick a product or type a custom item for each product line.")
+        return attrs
 
 
 class LeadSerializer(serializers.ModelSerializer):
@@ -124,6 +188,8 @@ class LeadSerializer(serializers.ModelSerializer):
     )
     product_lines = LeadProductSerializer(many=True, required=False)
     indiamart = serializers.SerializerMethodField()
+    call_attempts = serializers.SerializerMethodField()
+    payment_summary = serializers.SerializerMethodField()
 
     class Meta:
         model = Lead
@@ -164,10 +230,24 @@ class LeadSerializer(serializers.ModelSerializer):
             "followups_count",
             "pending_followups_count",
             "indiamart",
+            "call_attempts",
+            "stage_changed_at",
+            "deal_value_inr",
+            "advance_percent",
+            "advance_asked_inr",
+            "payment_summary",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["lead_code", "created_at", "updated_at"]
+        read_only_fields = [
+            "lead_code", "stage_changed_at", "deal_value_inr", "advance_percent", "advance_asked_inr",
+            "created_at", "updated_at",
+        ]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        check_links_in_scope(self, attrs)
+        return attrs
 
     def to_internal_value(self, data):
         data = data.dict() if hasattr(data, "dict") else data.copy()
@@ -194,6 +274,16 @@ class LeadSerializer(serializers.ModelSerializer):
 
     def get_additional_contact_names(self, obj):
         return [contact.full_name for contact in obj.additional_contacts.all()]
+
+    def validate_source(self, value):
+        name = " ".join((value or "").split())
+        match = LeadSource.objects.filter(name__iexact=name, is_active=True).first()
+        if not match:
+            unchanged = self.instance is not None and self.instance.source == value
+            if unchanged:
+                return value
+            raise serializers.ValidationError(f"\"{name}\" is not a lead source. Add it with \"Add New Source\" first.")
+        return match.name
 
     def get_indiamart(self, obj):
         """The latest IndiaMART enquiry behind this lead, with its call-by time."""
@@ -244,8 +334,9 @@ class LeadSerializer(serializers.ModelSerializer):
             LeadProduct(lead=lead, **line)
             for line in product_lines
         ])
-        first_line = product_lines[0] if product_lines else None
-        lead.product = first_line["product"] if first_line else None
+        # The lead's single "product" field mirrors its first catalogue line; custom items have none.
+        first_line = next((line for line in product_lines if line.get("product")), None) or (product_lines[0] if product_lines else None)
+        lead.product = first_line.get("product") if first_line else None
         lead.quantity = first_line["quantity"] if first_line else Decimal("1.000")
         lead.save(update_fields=["product", "quantity", "updated_at"])
 
@@ -276,10 +367,30 @@ class LeadSerializer(serializers.ModelSerializer):
         return instance
 
     def get_followups_count(self, obj):
-        return obj.followups.count()
+        return len(obj.followups.all())
 
     def get_pending_followups_count(self, obj):
-        return obj.followups.filter(status__in=[FollowUp.STATUS_PENDING, FollowUp.STATUS_RESCHEDULED]).count()
+        return sum(1 for f in obj.followups.all() if f.status in (FollowUp.STATUS_PENDING, FollowUp.STATUS_RESCHEDULED))
+
+    def get_payment_summary(self, obj):
+        from .deal_terms import payment_summary
+
+        return payment_summary(obj)
+
+    def get_call_attempts(self, obj):
+        """Completed calls since the stage last changed (or since "Keep open"), for the 3-call rule."""
+        from .followup_rules import CALL_LIMIT, progress_mark
+
+        mark = progress_mark(obj)
+        count = sum(
+            1
+            for f in obj.followups.all()
+            if f.followup_type == FollowUp.TYPE_CALL
+            and f.status == FollowUp.STATUS_COMPLETED
+            and f.completed_at
+            and (mark is None or f.completed_at > mark)
+        )
+        return {"count": count, "limit": CALL_LIMIT}
 
 
 class FollowUpSerializer(serializers.ModelSerializer):
@@ -321,6 +432,11 @@ class FollowUpSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["completed_at", "created_at", "updated_at"]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        check_links_in_scope(self, attrs)
+        return attrs
 
     def get_company_name(self, obj):
         if obj.company:
@@ -406,6 +522,28 @@ class SalesPaymentCollectionSerializer(serializers.ModelSerializer):
             return ""
         return obj.recorded_by.get_full_name() or obj.recorded_by.username
 
+    def validate(self, attrs):
+        """A payment's lead and invoice must belong to the same company, and it cannot be dated in the future."""
+        attrs = super().validate(attrs)
+        customer = attrs.get("customer", getattr(self.instance, "customer", None))
+        lead = attrs.get("lead", getattr(self.instance, "lead", None))
+        invoice = attrs.get("invoice", getattr(self.instance, "invoice", None))
+        request = self.context.get("request")
+        errors = {}
+        if attrs.get("lead") is not None and request is not None:
+            if not leads_for(request.user, Lead.objects.filter(pk=attrs["lead"].pk)).exists():
+                errors["lead"] = "That lead is not in your list."
+        if "lead" not in errors and lead is not None and customer is not None and lead.company_id and lead.company_id != customer.id:
+            errors["lead"] = f"{lead.lead_code} is for {lead.company.name}, not {customer.name}."
+        if invoice is not None and customer is not None and invoice.sales_order.customer_id != customer.id:
+            errors["invoice"] = f"Invoice {invoice.invoice_number} is for {invoice.sales_order.customer.name}, not {customer.name}."
+        payment_date = attrs.get("payment_date")
+        if payment_date and payment_date > get_effective_today():
+            errors["payment_date"] = "The payment date cannot be in the future."
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
+
 
 class SalesTaskCommentSerializer(serializers.ModelSerializer):
     author_name = serializers.SerializerMethodField()
@@ -465,6 +603,11 @@ class SalesTaskSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["task_key", "reporter", "completed_at", "created_at", "updated_at"]
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        check_links_in_scope(self, attrs)
+        return attrs
+
     def get_assignee_name(self, obj):
         if not obj.assignee:
             return ""
@@ -484,3 +627,24 @@ class SalesTaskSerializer(serializers.ModelSerializer):
         status_for_timing = "Completed" if obj.status == SalesTask.STATUS_DONE else obj.status
         _, delta = compute_timing_state(obj.due_date, status_for_timing, get_effective_today())
         return delta
+
+
+
+class LeadSourceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = LeadSource
+        fields = ["id", "name", "is_active", "is_builtin", "created_at"]
+        read_only_fields = ["is_builtin", "created_at"]
+
+    def validate_name(self, value):
+        name = " ".join((value or "").split())
+        if len(name) < 2:
+            raise serializers.ValidationError("Enter at least 2 characters.")
+        existing = LeadSource.objects.filter(name__iexact=name)
+        if self.instance:
+            existing = existing.exclude(pk=self.instance.pk)
+        found = existing.first()
+        if found:
+            hint = "" if found.is_active else " It was retired; ask the Owner to turn it back on."
+            raise serializers.ValidationError(f"\"{found.name}\" already exists.{hint}")
+        return name

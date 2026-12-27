@@ -3,7 +3,7 @@ import { Eye, EyeOff, KeyRound, Pencil, Plus, Search, ShieldCheck, UserCheck, Us
 import { api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { DataTable, EntityAvatar, ErrorBanner, LoadingState, Modal, PageHeader } from '../../components/ui';
+import { AdminHead, DataTable, EntityAvatar, ErrorBanner, LoadingState, Modal, SegTabs } from '../../components/ui';
 import type { RoleInfo, RoleName, StaffUser } from '../../types/erp';
 
 const ROLE_ORDER: RoleName[] = ['Owner', 'Sales', 'Stores', 'Purchase', 'Production', 'QC', 'Dispatch', 'Finance'];
@@ -222,11 +222,11 @@ export function AdminUsersPage() {
   if (loading && !users.length) return <LoadingState label="Loading users…" />;
 
   return (
-    <div>
-      <PageHeader
+    <div className="ad-page">
+      <AdminHead
         title="Users & Roles"
-        subtitle="Staff accounts and what each department can access"
-        icon={Users}
+        meta={`${users.filter((u) => u.is_active).length} active`}
+        subtitle="Staff accounts and what each department can see and do"
         actions={
           <button type="button" className="btn btn-primary" onClick={openCreate}>
             <Plus size={15} /> Add user
@@ -235,38 +235,28 @@ export function AdminUsersPage() {
       />
       {error && <ErrorBanner message={error} onRetry={load} />}
 
-      <div className="role-chips" role="group" aria-label="Filter by role">
-        <button type="button" className={roleFilter === '' ? 'active' : ''} aria-pressed={roleFilter === ''} onClick={() => setRoleFilter('')}>
-          All roles <span>{users.filter((u) => u.is_active).length}</span>
-        </button>
-        {ROLE_ORDER.map((name) => {
-          const info = roles.find((r) => r.name === name);
-          return (
-            <button
-              key={name}
-              type="button"
-              className={roleFilter === name ? 'active' : ''}
-              aria-pressed={roleFilter === name}
-              title={info?.description}
-              onClick={() => setRoleFilter(roleFilter === name ? '' : name)}
-            >
-              {name} <span>{info?.active_users ?? 0}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="card users-toolbar">
-        <label className="users-search">
-          <Search size={15} aria-hidden="true" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, username or email…" aria-label="Search users" />
-        </label>
-        {inactiveCount > 0 && (
-          <label className="users-inactive-toggle">
-            <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
-            Show deactivated ({inactiveCount})
+      <div className="ad-toolbar">
+        <SegTabs<string>
+          label="Filter by role"
+          value={roleFilter}
+          onChange={(v) => setRoleFilter(v as RoleName | '')}
+          tabs={[
+            { key: '', label: 'All roles', count: users.filter((u) => u.is_active).length },
+            ...ROLE_ORDER.map((name) => ({ key: name, label: name, count: roles.find((r) => r.name === name)?.active_users ?? 0 })),
+          ]}
+        />
+        <div className="ad-toolbar-right">
+          {inactiveCount > 0 && (
+            <label className="users-inactive-toggle">
+              <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+              Show deactivated ({inactiveCount})
+            </label>
+          )}
+          <label className="ad-search">
+            <Search size={14} aria-hidden="true" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name, username or email…" aria-label="Search users" />
           </label>
-        )}
+        </div>
       </div>
 
       <div className="users-table">

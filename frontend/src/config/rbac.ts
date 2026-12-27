@@ -29,7 +29,7 @@ export interface NavItem {
   end?: boolean;
   section?: string;
   /** Shows a live count next to the item. */
-  badge?: 'approvals' | 'indiamart';
+  badge?: 'approvals' | 'indiamart' | 'payments';
   /** Module whose screens aren't built yet. */
   soon?: boolean;
 }
@@ -50,6 +50,7 @@ export const SALES_NAV_ITEMS: NavItem[] = [
 export const ADMIN_NAV_ITEMS: NavItem[] = [
   { to: '/admin/overview', label: 'Overview', icon: LayoutDashboard, end: true, section: 'Admin' },
   { to: '/admin/approvals', label: 'Approvals', icon: ClipboardCheck, section: 'Admin', badge: 'approvals' },
+  { to: '/admin/receivables', label: 'Receivables', icon: Wallet, section: 'Admin', badge: 'payments' },
   { to: '/admin/indiamart', label: 'IndiaMART', icon: PlugZap, section: 'Admin', badge: 'indiamart' },
   { to: '/admin/users', label: 'Users & Roles', icon: Users, section: 'Admin' },
 ];

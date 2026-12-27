@@ -279,6 +279,7 @@ class SalesCRMAndRBACTests(TestCase):
             company_type=customer.company_type,
             full_name="Document Lead Contact",
             phone="9890000003",
+            created_by=User.objects.get(username="sales"),
         )
 
         with TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):
@@ -411,7 +412,8 @@ class SalesCRMAndRBACTests(TestCase):
         self.assertGreater(len(dash.data["series"]["source_wise"]), 0)
         self.assertGreater(len(dash.data["series"]["salesperson_performance"]), 0)
         self.assertIn("reports", dash.data)
-        self.assertGreater(len(dash.data["reports"]["followup_by_person"]), 0)
+        # The per-person reports are for the Owner only.
+        self.assertEqual(dash.data["reports"]["followup_by_person"], [])
         self.assertGreater(len(dash.data["reports"]["product_wise"]), 0)
         self.assertGreater(len(dash.data["reports"]["city_wise"]), 0)
         self.assertEqual(len(dash.data["reports"]["open_leads_aging"]), 4)

@@ -54,7 +54,7 @@ export function SelectDropdown({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; left: number; minWidth: number }>({
+  const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; left: number; minWidth: number; maxHeight?: number }>({
     top: 0,
     left: 0,
     minWidth: 160,
@@ -74,13 +74,16 @@ export function SelectDropdown({
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom;
-    const openUp = spaceBelow < 240 && rect.top > spaceBelow;
+    // A searchable list with an "Add new…" footer needs about 340 px; open upwards when it fits better there.
+    const openUp = spaceBelow < 340 && rect.top > spaceBelow;
     const clampedLeft = Math.min(rect.left, Math.max(8, window.innerWidth - Math.max(rect.width, resolvedMaxW) - 8));
     setMenuPos({
       top: openUp ? undefined : rect.bottom + 6,
       bottom: openUp ? window.innerHeight - rect.top + 6 : undefined,
       left: Math.max(8, clampedLeft),
       minWidth: rect.width,
+      // Never run past the window edge: the list scrolls and the footer stays visible.
+      maxHeight: Math.max(160, (openUp ? rect.top : spaceBelow) - 14),
     });
   }, [resolvedMaxW]);
 
@@ -219,11 +222,15 @@ export function SelectDropdown({
               left: menuPos.left,
               minWidth: menuPos.minWidth,
               maxWidth: resolvedMaxW,
+              maxHeight: menuPos.maxHeight,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
               zIndex: 95,
             }}
           >
             {isSearchable && (
-              <div className="ui-select-search">
+              <div className="ui-select-search" style={{ flex: 'none' }}>
                 <div style={{ position: 'relative' }}>
                   <Search
                     size={13}
@@ -251,7 +258,7 @@ export function SelectDropdown({
               </div>
             )}
 
-            <div className="ui-select-list">
+            <div className="ui-select-list" style={{ flex: '1 1 auto', minHeight: 0 }}>
               {visibleOptions.length === 0 ? (
                 <div style={{ padding: '12px 10px', fontSize: 12, color: '#64748b', textAlign: 'center' }}>
                   {searchLoading ? 'Searching companies...' : 'No matching options'}
@@ -313,6 +320,7 @@ export function SelectDropdown({
             {footerAction && (
               <div
                 style={{
+                  flex: 'none',
                   padding: 6,
                   borderTop: '1px solid rgba(203, 213, 225, 0.7)',
                   backgroundColor: 'rgba(248, 250, 252, 0.88)',

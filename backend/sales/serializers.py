@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from rest_framework import serializers
 
 from .models import BOM, BOMLine, BOMOperation, Quotation, SalesOrder
@@ -45,6 +45,7 @@ class QuotationSerializer(serializers.ModelSerializer):
             "total_estimated_cost_inr",
             "selling_price_inr",
             "promised_delivery_date",
+            *Quotation.PRINT_FIELDS,
             "status",
             "notes",
             "approved_by",
@@ -70,7 +71,57 @@ class QuotationSerializer(serializers.ModelSerializer):
             "rejection_reason",
             "rejected_by",
             "rejected_at",
+            "created_by",
         ]
+
+    def validate_extra_lines(self, value):
+        if not isinstance(value, list) or len(value) > 20:
+            raise serializers.ValidationError("Send up to 20 extra lines.")
+        clean = []
+        for row in value:
+            description = str(row.get("description") or "").strip() if isinstance(row, dict) else ""
+            if not description or len(description) > 200:
+                raise serializers.ValidationError("Every extra line needs a description of up to 200 characters.")
+            try:
+                amount = Decimal(str(row.get("amount")))
+                amount = amount.quantize(Decimal("0.01")) if amount.is_finite() else Decimal("0")
+            except (InvalidOperation, ValueError):
+                raise serializers.ValidationError(f"Enter an amount for “{description}”.")
+            if not Decimal("0") < amount < Decimal("1000000000"):
+                raise serializers.ValidationError(f"The amount for “{description}” must be more than zero.")
+            clean.append({"description": description, "amount": str(amount)})
+        return clean
+
+    def validate(self, attrs):
+        inst = self.instance
+        extras = attrs.get("extra_lines", inst.extra_lines if inst else [])
+        price = attrs.get("selling_price_inr", inst.selling_price_inr if inst else None)
+        if extras and price is not None and sum(Decimal(x["amount"]) for x in extras) >= price:
+            raise serializers.ValidationError({"selling_price_inr": "The total must be more than the extra lines added together."})
+        errors = {}
+        request = self.context.get("request")
+        customer = attrs.get("customer", inst.customer if inst else None)
+        project = attrs.get("project", inst.project if inst else None)
+        lead = attrs.get("lead", inst.lead if inst else None)
+        if project is not None and customer is not None and project.customer_id != customer.id:
+            errors["project"] = f"{project.project_code} is for {project.customer.name}, not {customer.name}."
+        if attrs.get("lead") is not None and request is not None:
+            from .models import Lead
+            from .scoping import leads_for
+
+            if not leads_for(request.user, Lead.objects.filter(pk=attrs["lead"].pk)).exists():
+                errors["lead"] = "That lead is not in your list."
+        if "lead" not in errors and lead is not None and customer is not None and lead.company_id and lead.company_id != customer.id:
+            errors["lead"] = f"{lead.lead_code} is for {lead.company.name}, not {customer.name}."
+        delivery = attrs.get("promised_delivery_date")
+        if delivery and (inst is None or delivery != inst.promised_delivery_date):
+            from core.models import get_effective_today
+
+            if delivery < get_effective_today():
+                errors["promised_delivery_date"] = "The promised delivery date cannot be in the past."
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
 
     def get_converted_order_id(self, obj):
         order = getattr(obj, "converted_order", None)

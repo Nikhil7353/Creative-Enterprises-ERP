@@ -70,6 +70,7 @@ export interface SalesContactItem {
   company_name: string;
   company_name_text: string;
   company_code: string;
+  product_names?: string[];
   company_type: CompanyType;
   first_name: string;
   last_name: string;
@@ -149,6 +150,12 @@ export interface LeadItem {
   followups_count: number;
   pending_followups_count: number;
   indiamart?: LeadIndiaMart | null;
+  call_attempts?: { count: number; limit: number };
+  deal_value_inr?: string | null;
+  advance_percent?: string | null;
+  advance_asked_inr?: string | null;
+  payment_summary?: LeadPaymentSummary | null;
+  stage_changed_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -157,7 +164,10 @@ export interface LeadProductItem {
   id: number;
   product: number | null;
   product_code: string;
+  /** Catalogue name, or the custom item text when product is null. */
   product_name: string;
+  /** Made-to-order item typed by the salesperson; empty for catalogue lines. */
+  custom_name?: string;
   quantity: string;
 }
 
@@ -208,6 +218,25 @@ export interface ProductItem {
   description: string;
   images: ProductImageItem[];
   is_active: boolean;
+  /** Last 10 price changes, newest first. */
+  price_history?: ProductPriceChangeItem[];
+  /** How the product is selling: open leads that include it, quotations made for it, last quotation date. */
+  usage?: { open_leads: number; quotations: number; last_quoted_on: string | null };
+}
+
+export interface ProductPriceChangeItem {
+  old_price_inr: string;
+  new_price_inr: string;
+  changed_by_name: string;
+  changed_at: string;
+}
+
+export interface ProductCategoryItem {
+  id: number;
+  name: string;
+  is_active: boolean;
+  product_count: number;
+  created_at: string;
 }
 
 export interface UnitItem {
@@ -219,6 +248,10 @@ export interface UnitItem {
 
 export interface AuditLogItem {
   id: number;
+  /** Full name of the person, or "System". */
+  actor_name?: string;
+  /** Where the entry opens in the app, e.g. /sales/leads?lead=6. Empty when there is nowhere to go. */
+  link?: string;
   actor_username: string;
   actor_role: string;
   timestamp: string;
@@ -341,8 +374,38 @@ export interface SalespersonPerformancePoint {
   won_count_share_pct: number;
 }
 
+export interface DashboardFollowupBrief {
+  id: number;
+  subject: string;
+  company: string;
+  lead: number | null;
+  due_date: string;
+  due_time: string;
+  days_late: number;
+}
+
+/** What needs doing now, for the dashboard's Today panel (ignores the dashboard filters). */
+export interface SalesDashboardToday {
+  overdue_followups: number;
+  oldest_overdue: DashboardFollowupBrief | null;
+  due_today_followups: number;
+  next_followup: DashboardFollowupBrief | null;
+  open_tasks: number;
+  tasks_due_today: number;
+  tasks_late: number;
+  quotations_waiting: number;
+  quotations_waiting_inr: string;
+  first_waiting_quotation: { id: number; ref: string; amount_inr: string; by: string } | null;
+  quotations_sent_back: number;
+  open_quotations: number;
+  open_quotations_inr: string;
+  payments_waiting: number;
+  payments_waiting_inr: string;
+}
+
 export interface SalesDashboardData {
   effective_today: string;
+  today?: SalesDashboardToday;
   filters?: {
     date_range: string;
     date_from: string | null;
@@ -546,6 +609,17 @@ export interface QuotationItem {
   total_estimated_cost_inr: string;
   selling_price_inr: string;
   promised_delivery_date: string | null;
+  enquiry_ref: string;
+  enquiry_date: string | null;
+  delivery_term: string;
+  despatch_mode: string;
+  vendor_code: string;
+  payment_mode: string;
+  payment_term: string;
+  quote_validity: string;
+  destination: string;
+  ship_to: string;
+  extra_lines: Array<{ description: string; amount: string }>;
   status: QuoteStatus;
   notes: string;
   approved_by: number | null;
@@ -669,6 +743,10 @@ export interface IndiaMartSettingsData {
   sync_interval_minutes: number;
   alert_after_hours: number;
   assignment_pool: number[];
+  assignment_mode: 'week' | 'lead';
+  week_start_day: number;
+  week_person: number | null;
+  week_plan: Array<{ start: string; end: string; name: string }>;
   pool_options: Array<{ id: number; name: string; username: string }>;
   next_assignee_name: string;
   last_synced_at: string | null;
@@ -737,4 +815,17 @@ export interface IndiaMartSyncResult {
   ok: boolean;
   message: string;
   settings: IndiaMartSettingsData;
+}
+
+export interface LeadPaymentSummary {
+  deal_value_inr: string | null;
+  advance_percent: string | null;
+  advance_asked_inr: string | null;
+  received_inr: string;
+  verified_inr: string;
+  pending_verification_inr: string;
+  remaining_inr: string | null;
+  advance_due_inr: string | null;
+  paid_percent: number | null;
+  payments: Array<{ id: number; number: string; amount_inr: string; date: string; method: string; reference_no: string; status: string }>;
 }

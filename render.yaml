@@ -1,0 +1,20 @@
+# Render Blueprint: one free web service. The database is on Neon.
+services:
+  - type: web
+    name: creative-enterprises-erp
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /healthz
+    envVars:
+      - key: DJANGO_DEBUG
+        value: "False"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: OWNER_USERNAME
+        value: owner
+      # Render asks for these two; they are never stored in GitHub.
+      - key: DATABASE_URL
+        sync: false
+      - key: OWNER_PASSWORD
+        sync: false

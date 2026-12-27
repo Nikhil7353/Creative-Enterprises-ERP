@@ -26,3 +26,6 @@ backend/core/management/commands/seed_demo.py
 .idea/
 .DS_Store
 Thumbs.db
+
+# Files shared from Claude chats (can hold customer names)
+Claude outputs/

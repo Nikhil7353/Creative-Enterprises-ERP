@@ -1,39 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { Activity, ArrowRight, Bell, CalendarClock, LogOut, Mail, Menu, Search, UserCheck } from 'lucide-react';
+import { Activity, ArrowRight, Bell, BellOff, CalendarClock, KeyRound, ListChecks, LogOut, Menu, Search, UserCheck, Users } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { api } from '../api/client';
-import { ROLE_DESCRIPTIONS, getDefaultRouteForUser, getNavItemsForUser, isOwner, isSalesUser } from '../config/rbac';
+import { getDefaultRouteForUser, getNavItemsForUser, isOwner, isSalesUser } from '../config/rbac';
 import { useAuth } from '../context/AuthContext';
 import brandLogo from '../creative-enterprises-logo.svg';
-import { EntityAvatar, Modal } from './ui';
+import { EntityAvatar } from './ui';
+import { ChangePasswordDialog } from './ChangePasswordDialog';
+import { NotificationDetail, NotificationRow, groupByDay, notificationTarget } from './notifications';
 import type { NotificationItem } from '../types/erp';
 
-const SEVERITY_LABEL: Record<string, string> = { info: 'Info', warning: 'Needs action', alert: 'Urgent' };
-
-function notificationTime(iso: string) {
-  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins} min ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.floor(hours / 24);
-  return days === 1 ? 'yesterday' : `${days} days ago`;
-}
-
-/** Where "Open" takes you; leads open straight on the lead. */
-function notificationTarget(n: NotificationItem) {
-  if (n.entity_type === 'Lead' && n.entity_id && n.link_path.startsWith('/sales/leads')) {
-    return `/sales/leads?lead=${encodeURIComponent(n.entity_id)}`;
-  }
-  return n.link_path;
-}
-
-function notificationActionLabel(n: NotificationItem) {
-  if (n.entity_type === 'Lead' && n.link_path.startsWith('/sales/leads')) return 'Open lead';
-  if (n.link_path.startsWith('/admin/approvals')) return 'Open approvals';
-  if (n.link_path.startsWith('/admin/indiamart')) return 'Open IndiaMART';
-  if (n.link_path.startsWith('/sales/quotations')) return 'Open quotations';
-  return 'Open';
+/** "Sat, 26 Dec" from "2026-12-26". */
+function prettyDate(iso: string) {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return iso;
+  return new Date(y, m - 1, d).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
 interface SearchResult {
@@ -55,6 +37,9 @@ export function Layout() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [effectiveToday, setEffectiveToday] = useState<string>('');
+  const [demoDate, setDemoDate] = useState<string | null>(null);
+  const [notifTab, setNotifTab] = useState<'UNREAD' | 'ALL'>('UNREAD');
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const profileRef = useRef<HTMLDivElement | null>(null);
   const notifRef = useRef<HTMLDivElement | null>(null);
@@ -89,15 +74,17 @@ export function Layout() {
 
   const [approvalCount, setApprovalCount] = useState(0);
   const [indiamartOverdue, setIndiamartOverdue] = useState(0);
+  const [paymentsPending, setPaymentsPending] = useState(0);
   const ownerView = isOwner(user);
 
   const loadApprovalCount = () => {
     if (!ownerView) return;
     api
-      .get<{ total: number; indiamart_overdue?: number }>('/admin/approvals/count/')
+      .get<{ total: number; indiamart_overdue?: number; payments_pending?: number }>('/admin/approvals/count/')
       .then((res) => {
         setApprovalCount(res.total);
         setIndiamartOverdue(res.indiamart_overdue || 0);
+        setPaymentsPending(res.payments_pending || 0);
       })
       .catch(() => {});
   };
@@ -109,8 +96,11 @@ export function Layout() {
       .then((data) => setNotifications(data))
       .catch(() => {});
     api
-      .get<{ effective_today: string }>('/demo-config/')
-      .then((cfg) => setEffectiveToday(cfg.effective_today))
+      .get<{ effective_today: string; demo_date: string | null }>('/demo-config/')
+      .then((cfg) => {
+        setEffectiveToday(cfg.effective_today);
+        setDemoDate(cfg.demo_date || null);
+      })
       .catch(() => {});
   };
 
@@ -119,10 +109,12 @@ export function Layout() {
     const onRefresh = () => loadTopState();
     window.addEventListener('ce-erp-refresh', onRefresh);
     window.addEventListener('ce-erp-approvals-changed', onRefresh);
+    window.addEventListener('ce-erp-notifications-changed', onRefresh);
     const timer = setInterval(loadTopState, 25000);
     return () => {
       window.removeEventListener('ce-erp-refresh', onRefresh);
       window.removeEventListener('ce-erp-approvals-changed', onRefresh);
+      window.removeEventListener('ce-erp-notifications-changed', onRefresh);
       clearInterval(timer);
     };
   }, []);
@@ -150,11 +142,33 @@ export function Layout() {
 
   const [openNotif, setOpenNotif] = useState<NotificationItem | null>(null);
 
+  const shownNotifications = notifTab === 'UNREAD' ? notifications.filter((n) => !n.is_read) : notifications;
+
+  /** A row click goes straight to what the notification is about; with no link it shows the message. */
   function openNotification(n: NotificationItem) {
+    setNotifOpen(false);
+    if (!n.is_read) markRead(n.id);
+    if (n.link_path) navigate(notificationTarget(n));
+    else setOpenNotif(n);
+  }
+
+  function showNotificationDetails(n: NotificationItem) {
     setNotifOpen(false);
     setOpenNotif(n);
     if (!n.is_read) markRead(n.id);
   }
+
+  const profileLinks: Array<{ label: string; to: string; icon: LucideIcon }> = ownerView
+    ? [
+        { label: 'Everyone\'s activity', to: '/sales/logs', icon: Activity },
+        { label: 'Users & Roles', to: '/admin/users', icon: Users },
+      ]
+    : isSalesUser(user)
+      ? [
+          { label: 'My activity', to: '/sales/logs', icon: Activity },
+          { label: 'My tasks', to: '/sales/tasks?mine=1', icon: ListChecks },
+        ]
+      : [{ label: 'My workspace', to: getDefaultRouteForUser(user), icon: Activity }];
 
   function goToNotification(n: NotificationItem) {
     setOpenNotif(null);
@@ -165,6 +179,7 @@ export function Layout() {
     try {
       await api.post(`/notifications/${id}/read/`, {});
       setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+      window.dispatchEvent(new Event('ce-erp-notifications-changed'));
       if (link) {
         setNotifOpen(false);
         navigate(link);
@@ -178,6 +193,7 @@ export function Layout() {
     try {
       await api.post('/notifications/read-all/', {});
       setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      window.dispatchEvent(new Event('ce-erp-notifications-changed'));
     } catch {
       // ignore
     }
@@ -226,6 +242,11 @@ export function Layout() {
                           {approvalCount > 99 ? '99+' : approvalCount}
                         </span>
                       )}
+                      {item.badge === 'payments' && paymentsPending > 0 && (
+                        <span className="nav-count" aria-label={`${paymentsPending} payments to verify`}>
+                          {paymentsPending > 99 ? '99+' : paymentsPending}
+                        </span>
+                      )}
                       {item.badge === 'indiamart' && indiamartOverdue > 0 && (
                         <span className="nav-count" aria-label={`${indiamartOverdue} not called in time`}>
                           {indiamartOverdue > 99 ? '99+' : indiamartOverdue}
@@ -248,7 +269,7 @@ export function Layout() {
 
       <div className="erp-main">
         <header className="erp-topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 280px', maxWidth: 480, position: 'relative' }}>
+          <div className="topbar-search" style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 280px', maxWidth: 480, position: 'relative' }}>
             <button
               type="button"
               className="btn btn-secondary btn-sm mobile-menu-btn"
@@ -274,7 +295,7 @@ export function Layout() {
                 type="search"
                 className="input"
                 style={{ paddingLeft: 32 }}
-                placeholder="Search leads, tasks, contacts, companies..."
+                placeholder="Search leads, products, contacts, companies..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onFocus={() => searchResults.length > 0 && setSearchOpen(true)}
@@ -328,13 +349,18 @@ export function Layout() {
             </div>
           </div>
 
-          <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
-            <div className="topbar-date"
-              title="Business Date (Asia/Kolkata)"
-            >
-              <CalendarClock size={14} />
-              <span>{effectiveToday ? `IST: ${effectiveToday}` : 'IST'}</span>
-            </div>
+          <div className="row-actions topbar-right" style={{ justifyContent: 'flex-end' }}>
+            {effectiveToday && (
+              <div
+                className={`topbar-date${demoDate ? ' is-demo' : ''}`}
+                title={demoDate
+                  ? 'The Owner has set a demo date. The app treats this day as today.'
+                  : 'Business date (India time)'}
+              >
+                <CalendarClock size={14} aria-hidden="true" />
+                <span>{demoDate ? 'Demo date · ' : ''}{prettyDate(effectiveToday)}</span>
+              </div>
+            )}
 
             <div style={{ position: 'relative' }} ref={notifRef}>
               <button
@@ -343,6 +369,7 @@ export function Layout() {
                 onClick={() => {
                   loadTopState();
                   setProfileOpen(false);
+                  setNotifTab(unreadCount > 0 ? 'UNREAD' : 'ALL');
                   setNotifOpen((o) => !o);
                 }}
                 aria-expanded={notifOpen}
@@ -351,69 +378,51 @@ export function Layout() {
               >
                 <Bell size={16} />
                 {unreadCount > 0 && (
-                  <span className="topbar-unread-dot" aria-hidden="true" />
+                  <span className="topbar-unread-count" aria-hidden="true">{unreadCount > 9 ? '9+' : unreadCount}</span>
                 )}
               </button>
 
               {notifOpen && (
-                <div
-                  className="ui-popover"
-                  style={{
-                    position: 'absolute',
-                    right: 0,
-                    top: 'calc(100% + 6px)',
-                    width: 360,
-                    maxWidth: '92vw',
-                    maxHeight: 420,
-                    overflowY: 'auto',
-                    zIndex: 55,
-                  }}
-                >
-                  <div className="card-header" style={{ padding: '10px 14px', backgroundColor: 'rgba(248, 250, 252, 0.7)' }}>
-                    <span style={{ fontWeight: 700, fontSize: 13 }}>Notifications ({unreadCount} unread)</span>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={markAllRead}>
-                      Mark all read
-                    </button>
+                <div className="ui-popover notif-popover" role="dialog" aria-label="Notifications">
+                  <div className="notif-popover-head">
+                    <strong>Notifications</strong>
+                    <div className="notif-popover-tabs" role="tablist" aria-label="Which notifications">
+                      <button type="button" role="tab" aria-selected={notifTab === 'UNREAD'} className={notifTab === 'UNREAD' ? 'active' : ''}
+                        onClick={() => setNotifTab('UNREAD')}>Unread{unreadCount > 0 ? ` (${unreadCount})` : ''}</button>
+                      <button type="button" role="tab" aria-selected={notifTab === 'ALL'} className={notifTab === 'ALL' ? 'active' : ''}
+                        onClick={() => setNotifTab('ALL')}>All</button>
+                    </div>
+                    {unreadCount > 0 && (
+                      <button type="button" className="notif-mark-all" onClick={markAllRead}>Mark all read</button>
+                    )}
                   </div>
-                  {notifications.length === 0 ? (
-                    <div style={{ padding: 20, fontSize: 13, color: '#64748b', textAlign: 'center' }}>
-                      No notifications for {user?.username}.
+                  {shownNotifications.length === 0 ? (
+                    <div className="notif-empty">
+                      <BellOff size={22} aria-hidden="true" />
+                      <strong>{notifTab === 'UNREAD' ? "You're all caught up" : 'No notifications yet'}</strong>
+                      <span>{notifTab === 'UNREAD' ? 'Nothing new since you last looked.' : 'Approvals, follow-ups and quotation updates will show up here.'}</span>
                     </div>
                   ) : (
-                    notifications.slice(0, 20).map((n) => (
-                      <div
-                        key={n.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => openNotification(n)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            openNotification(n);
-                          }
-                        }}
-                        style={{
-                          padding: '10px 14px',
-                          borderBottom: '1px solid rgba(226, 232, 240, 0.6)',
-                          backgroundColor: n.is_read
-                            ? 'transparent'
-                            : n.severity === 'info'
-                              ? 'rgba(239, 246, 255, 0.72)'
-                              : 'rgba(255, 244, 232, 0.78)',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                          <strong style={{ fontSize: 12, color: n.severity === 'alert' ? '#C2410C' : '#0f172a' }}>
-                            {n.title}
-                          </strong>
-                          {!n.is_read && <span className="badge badge-orange">New</span>}
-                        </div>
-                        <div className="notif-item-message">{n.message}</div>
-                        <div className="notif-item-time">{notificationTime(n.created_at)}</div>
-                      </div>
-                    ))
+                    <div className="notif-popover-list">
+                      {groupByDay(shownNotifications.slice(0, 15), true).map(([heading, rows]) => (
+                        <section key={heading} aria-label={heading}>
+                          <h3 className="notif-group">{heading}</h3>
+                          <ul className="notif-list">
+                            {rows.map((n) => (
+                              <NotificationRow key={n.id} n={n} onOpen={openNotification} onDetails={showNotificationDetails} />
+                            ))}
+                          </ul>
+                        </section>
+                      ))}
+                    </div>
                   )}
+                  <button
+                    type="button"
+                    className="notif-see-all"
+                    onClick={() => { setNotifOpen(false); navigate('/notifications'); }}
+                  >
+                    See all notifications <ArrowRight size={14} aria-hidden="true" />
+                  </button>
                 </div>
               )}
             </div>
@@ -436,94 +445,60 @@ export function Layout() {
               </button>
 
               {profileOpen && (
-                <div
-                  className="ui-popover profile-popover"
-                  role="menu"
-                  style={{
-                    position: 'absolute',
-                    right: 0,
-                    top: 'calc(100% + 6px)',
-                    width: 310,
-                    maxWidth: '92vw',
-                    zIndex: 60,
-                  }}
-                >
-                  {/* Profile Header */}
-                  <div
-                    style={{
-                      padding: '14px 16px',
-                      backgroundColor: 'rgba(248, 250, 252, 0.7)',
-                      borderBottom: '1px solid rgba(203, 213, 225, 0.6)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 12,
-                    }}
-                  >
-                    <EntityAvatar name={user?.full_name || user?.username || 'U'} size={38} />
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontWeight: 700, fontSize: 14, color: '#0f172a' }}>
-                        {user?.full_name || user?.username}
-                      </div>
-                      <div style={{ fontSize: 12, color: '#64748b' }}>@{user?.username} · ID #{user?.id}</div>
+                <div className="ui-popover profile-popover" role="menu" aria-label="Your account">
+                  <div className="profile-head">
+                    <EntityAvatar name={user?.full_name || user?.username || 'U'} size={40} />
+                    <div className="profile-head-text">
+                      <strong>{user?.full_name || user?.username}</strong>
+                      <span>{user?.email || `Signed in as ${user?.username}`}</span>
                     </div>
                     <span className="badge badge-blue">{user?.primary_role}</span>
                   </div>
-
-                  {/* Account Details */}
-                  <div style={{ padding: '12px 16px', display: 'grid', gap: 9, fontSize: 12 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#334155' }}>
-                      <Mail size={14} color="#64748b" style={{ flexShrink: 0 }} />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {user?.email || 'No email configured'}
-                      </span>
+                  {additionalRoles.length > 0 && (
+                    <div className="profile-extra-roles">
+                      <UserCheck size={14} aria-hidden="true" />
+                      <span>Also: <strong>{additionalRoles.join(', ')}</strong></span>
                     </div>
-                    {additionalRoles.length > 0 && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#334155' }}>
-                        <UserCheck size={14} color="#64748b" style={{ flexShrink: 0 }} />
-                        <span>Additional roles: <strong>{additionalRoles.join(', ')}</strong></span>
-                      </div>
-                    )}
-                    <div className="profile-scope">
-                      <strong>Access scope</strong>
-                      {ROLE_DESCRIPTIONS[user?.primary_role || ''] || 'Role-based ERP access'}
-                    </div>
-                  </div>
-
-                  {/* Quick Actions */}
-                  <div
-                    style={{
-                      padding: '10px 12px',
-                      borderTop: '1px solid rgba(226, 232, 240, 0.7)',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 8,
-                      backgroundColor: 'rgba(248, 250, 252, 0.62)',
-                    }}
-                  >
+                  )}
+                  <div className="profile-links">
+                    {profileLinks.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.label}
+                          type="button"
+                          role="menuitem"
+                          className="profile-link"
+                          onClick={() => { setProfileOpen(false); navigate(item.to); }}
+                        >
+                          <Icon size={16} aria-hidden="true" />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
                     <button
                       type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => {
-                        setProfileOpen(false);
-                        navigate(isSalesUser(user) ? '/sales/logs' : getDefaultRouteForUser(user));
-                      }}
+                      role="menuitem"
+                      className="profile-link"
+                      onClick={() => { setProfileOpen(false); setPasswordOpen(true); }}
                     >
-                      <Activity size={14} />
-                      <span>{isSalesUser(user) ? 'My Activity' : 'Workspace'}</span>
+                      <KeyRound size={16} aria-hidden="true" />
+                      <span>Change my password</span>
                     </button>
-
+                  </div>
+                  <div className="profile-foot">
                     <button
                       type="button"
-                      className="btn btn-secondary btn-sm profile-signout"
+                      role="menuitem"
+                      className="profile-link profile-signout"
                       onClick={() => {
                         setProfileOpen(false);
                         logout();
                         navigate('/login');
                       }}
                     >
-                      <LogOut size={14} />
-                      <span>Sign Out</span>
+                      <LogOut size={16} aria-hidden="true" />
+                      <span>Sign out</span>
                     </button>
                   </div>
                 </div>
@@ -538,35 +513,8 @@ export function Layout() {
           </main>
         </div>
       </div>
-      <Modal open={Boolean(openNotif)} onClose={() => setOpenNotif(null)} title="Notification">
-        {openNotif && (
-          <div className="notif-detail">
-            <div className="notif-detail-meta">
-              <span className={`notif-sev notif-sev-${openNotif.severity}`}>{SEVERITY_LABEL[openNotif.severity] || 'Info'}</span>
-              <span>{new Date(openNotif.created_at).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
-              <span className="muted">· {notificationTime(openNotif.created_at)}</span>
-            </div>
-            <h3 className="notif-detail-title">{openNotif.title}</h3>
-            <p className="notif-detail-message">{openNotif.message}</p>
-            {(openNotif.entity_type || openNotif.target_role) && (
-              <dl className="notif-detail-facts">
-                {openNotif.entity_type && (
-                  <div><dt>Related to</dt><dd>{openNotif.entity_type}{openNotif.entity_id ? ` #${openNotif.entity_id}` : ''}</dd></div>
-                )}
-                {openNotif.target_role && <div><dt>Sent to</dt><dd>{openNotif.target_role} team</dd></div>}
-              </dl>
-            )}
-            <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setOpenNotif(null)}>Close</button>
-              {openNotif.link_path && (
-                <button type="button" className="btn btn-primary" onClick={() => goToNotification(openNotif)}>
-                  {notificationActionLabel(openNotif)} <ArrowRight size={15} />
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </Modal>
+      <NotificationDetail n={openNotif} onClose={() => setOpenNotif(null)} onGo={goToNotification} />
+      <ChangePasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />
     </div>
   );
 }

@@ -9,6 +9,8 @@ from core.models import get_effective_today
 from masters.models import Customer, Item, Product, Unit
 from projects.models import Project, Requirement
 
+from .quotation_defaults import STANDARD_TERMS
+
 
 def validate_lead_document_size(document):
     if document.size > 10 * 1024 * 1024:
@@ -60,8 +62,27 @@ class Quotation(models.Model):
     rejection_reason = models.TextField(blank=True)
     rejected_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     rejected_at = models.DateTimeField(null=True, blank=True)
+    # Header boxes on the printed quotation.
+    enquiry_ref = models.CharField(max_length=80, blank=True)
+    enquiry_date = models.DateField(null=True, blank=True)
+    delivery_term = models.CharField(max_length=120, blank=True)
+    despatch_mode = models.CharField(max_length=80, blank=True, default="Transport")
+    vendor_code = models.CharField(max_length=60, blank=True)
+    payment_mode = models.CharField(max_length=80, blank=True, default="Bank Transfer, DD")
+    payment_term = models.CharField(max_length=160, blank=True)
+    quote_validity = models.CharField(max_length=80, blank=True)
+    destination = models.CharField(max_length=120, blank=True)
+    ship_to = models.TextField(blank=True)  # blank = same as Quote To
+    # Lines after the main item, e.g. transport: [{"description": str, "amount": "5000.00"}].
+    # selling_price_inr is the total INCLUDING these.
+    extra_lines = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     is_demo = models.BooleanField(default=True, db_index=True)
+
+    PRINT_FIELDS = (
+        "enquiry_ref", "enquiry_date", "delivery_term", "despatch_mode", "vendor_code", "payment_mode",
+        "payment_term", "quote_validity", "destination", "ship_to", "extra_lines",
+    )
 
     class Meta:
         unique_together = ("quote_number", "version")
@@ -77,6 +98,37 @@ class Quotation(models.Model):
             + self.estimated_labor_cost_inr
             + self.estimated_outside_processing_cost_inr
         )
+
+    @property
+    def extra_total_inr(self) -> Decimal:
+        return sum((Decimal(str(x["amount"])) for x in self.extra_lines or []), Decimal("0.00"))
+
+
+class QuotationSettings(models.Model):
+    """Single row: the letterhead, bank details and terms printed on every quotation."""
+
+    company_name = models.CharField(max_length=120, default="Creative Enterprises")
+    address = models.TextField(default="Gat No.1323/1, Matruchaya Building, Zenda Chowk\nKudalwadi Chikhali Pune 411062")
+    phone = models.CharField(max_length=40, blank=True, default="08421355227")
+    gstin = models.CharField(max_length=20, blank=True, default="27BKQPP0760H1ZT")
+    bank_name = models.CharField(max_length=120, blank=True, default="HDFC Bank")
+    bank_account_no = models.CharField(max_length=40, blank=True)
+    bank_branch_ifsc = models.CharField(max_length=120, blank=True, default="Thermax, HDFC0001795")
+    gst_text = models.CharField(max_length=40, blank=True, default="EXTRA")
+    terms = models.TextField(blank=True, default=STANDARD_TERMS)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Quotation settings"
+        verbose_name_plural = "Quotation settings"
+
+    @classmethod
+    def load(cls) -> "QuotationSettings":
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    def __str__(self) -> str:
+        return "Quotation settings"
 
 
 class SalesOrder(models.Model):
@@ -346,7 +398,16 @@ class Lead(models.Model):
         default=Decimal("0.00"),
         validators=[MinValueValidator(Decimal("0.00"))],
     )
-    source = models.CharField(max_length=32, choices=SOURCE_CHOICES, default="Cold Call")
+    # Must name an active LeadSource; SOURCE_CHOICES are the built-in sources seeded into that list.
+    source = models.CharField(max_length=60, default="Cold Call", db_index=True)
+    # When the stage last changed, and when the salesperson last chose "Keep open" after 3 unanswered calls.
+    # Completed Call follow-ups after the later of the two count toward the 3-call rule.
+    stage_changed_at = models.DateTimeField(null=True, blank=True)
+    call_count_reset_at = models.DateTimeField(null=True, blank=True)
+    # Deal terms agreed with the client (set from the Change Stage form from Negotiation onwards).
+    deal_value_inr = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    advance_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    advance_asked_inr = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     stage = models.CharField(max_length=24, choices=STAGE_CHOICES, default=STAGE_NEW, db_index=True)
     priority = models.CharField(max_length=16, choices=PRIORITY_CHOICES, default="Medium")
     next_followup_date = models.DateField(null=True, blank=True)
@@ -398,6 +459,9 @@ class LeadProduct(models.Model):
         on_delete=models.SET_NULL,
         related_name="lead_product_lines",
     )
+    # A made-to-order item that is not in the catalogue, typed by the salesperson,
+    # e.g. "SS 304 tray trolley, 6 trays, 1200 x 600". Used only when product is empty.
+    custom_name = models.CharField(max_length=200, blank=True)
     quantity = models.DecimalField(
         max_digits=14,
         decimal_places=3,
@@ -405,8 +469,12 @@ class LeadProduct(models.Model):
         validators=[MinValueValidator(Decimal("0.001"))],
     )
 
+    @property
+    def display_name(self) -> str:
+        return self.product.name if self.product else self.custom_name
+
     def __str__(self) -> str:
-        return f"{self.lead.lead_code} - {self.product or 'Custom product'} x {self.quantity}"
+        return f"{self.lead.lead_code} - {self.display_name or 'Custom product'} x {self.quantity}"
 
 
 class FollowUp(models.Model):
@@ -649,6 +717,10 @@ class SalesTaskComment(models.Model):
 class IndiaMartSettings(models.Model):
     """Single row holding the IndiaMART Lead Manager connection and lead routing rules."""
 
+    MODE_WEEK = "week"
+    MODE_LEAD = "lead"
+    MODE_CHOICES = [(MODE_WEEK, "One person per week"), (MODE_LEAD, "One lead each, in turn")]
+
     crm_key = models.CharField(max_length=200, blank=True)
     is_enabled = models.BooleanField(default=False)
     test_mode = models.BooleanField(default=True)
@@ -658,6 +730,17 @@ class IndiaMartSettings(models.Model):
         settings.AUTH_USER_MODEL,
         blank=True,
         related_name="indiamart_pools",
+    )
+    assignment_mode = models.CharField(max_length=8, choices=MODE_CHOICES, default=MODE_WEEK)
+    # Weekly turns: week_first has the week starting on week_anchor; the pool takes turns from there.
+    week_start_day = models.PositiveSmallIntegerField(default=0)  # 0 = Monday … 6 = Sunday, chosen by the Owner
+    week_anchor = models.DateField(null=True, blank=True)
+    week_first = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
     )
     last_assigned = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -691,12 +774,14 @@ class IndiaMartEnquiry(models.Model):
     REASON_REPEAT_BUYER = "repeat_buyer"
     REASON_OPEN_LEAD = "open_lead"
     REASON_ROUND_ROBIN = "round_robin"
+    REASON_WEEKLY = "weekly"
     REASON_NO_POOL = "no_pool"
     REASON_MANUAL = "manual"
     REASON_CHOICES = [
         (REASON_REPEAT_BUYER, "Repeat buyer"),
         (REASON_OPEN_LEAD, "Joined open lead"),
         (REASON_ROUND_ROBIN, "Round-robin"),
+        (REASON_WEEKLY, "Weekly turn"),
         (REASON_NO_POOL, "Waiting for Owner"),
         (REASON_MANUAL, "Reassigned by Owner"),
     ]
@@ -752,3 +837,29 @@ class IndiaMartEnquiry(models.Model):
 
     def __str__(self) -> str:
         return f"{self.unique_query_id} - {self.sender_name}"
+
+
+class LeadSource(models.Model):
+    """Where a lead came from (IndiaMART, Referral, ...). Sales can add new ones from the lead form."""
+
+    name = models.CharField(max_length=60, unique=True)
+    is_active = models.BooleanField(default=True)
+    is_builtin = models.BooleanField(default=False)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.name
+
+    @classmethod
+    def active_names(cls) -> list[str]:
+        return list(cls.objects.filter(is_active=True).order_by("name").values_list("name", flat=True))

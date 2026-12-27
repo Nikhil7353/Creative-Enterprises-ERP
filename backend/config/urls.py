@@ -17,5 +17,10 @@ urlpatterns = [
     path("api/finance/", include("finance.urls")),
 ]
 
-if settings.DEBUG:
+if not settings.HOSTED:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+else:
+    from .live import after_api, before_api
+
+    # Django Admin is left out: its /admin/ address belongs to the Owner's pages in the React app.
+    urlpatterns = before_api + [p for p in urlpatterns if str(p.pattern) != "admin/"] + after_api

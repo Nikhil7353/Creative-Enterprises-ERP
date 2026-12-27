@@ -1,55 +1,124 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FileText, IndianRupee, Plus, Wallet } from 'lucide-react';
-import { api } from '../../api/client';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { BadgeCheck, CalendarClock, CheckCircle2, Clock3, FileText, IndianRupee, Plus, Tag, Wallet } from 'lucide-react';
+import { ApiError, api } from '../../api/client';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import {
   CustomDatePicker,
   DataTable,
   DetailDrawer,
+  EmptyState,
   ErrorBanner,
   FilterBar,
   LoadingState,
   Modal,
   PageHeader,
   ProgressMeter,
+  SelectDropdown,
   StatCard,
-  StatusBadge,
   TabPills,
-  formatINR,
 } from '../../components/ui';
 import type { CompanyItem, InvoiceItem, LeadItem, SalesPaymentCollectionItem, SalesPaymentsOverview } from '../../types/erp';
+import { amountInWords } from './amountInWords';
+import { formatDate, localToday, useNarrowScreen } from './leadUi';
+import { Pager, pageOf } from './Pager';
 
-const PAYMENT_TYPES: Array<SalesPaymentCollectionItem['payment_type']> = [
-  'Booking Advance',
-  'Invoice Payment',
-  'Milestone Payment',
-];
-const PAYMENT_METHODS: Array<SalesPaymentCollectionItem['method']> = ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash'];
+type PaymentType = SalesPaymentCollectionItem['payment_type'];
+type Method = SalesPaymentCollectionItem['method'];
+type Status = SalesPaymentCollectionItem['status'];
+type InvoiceRow = InvoiceItem & { customer?: number };
+
+const PAYMENT_TYPES: PaymentType[] = ['Booking Advance', 'Invoice Payment', 'Milestone Payment'];
+const PAYMENT_METHODS: Method[] = ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash'];
+
+const REFERENCE_LABEL: Record<Method, { label: string; noun: string; placeholder: string }> = {
+  NEFT: { label: 'UTR number', noun: 'UTR number', placeholder: 'e.g. SBIN425361234567' },
+  RTGS: { label: 'UTR number', noun: 'UTR number', placeholder: 'e.g. HDFCR52026122512345' },
+  UPI: { label: 'UPI reference', noun: 'UPI reference', placeholder: '12-digit UPI reference' },
+  Cheque: { label: 'Cheque number', noun: 'cheque number', placeholder: 'e.g. 004512, Bank of Maharashtra' },
+  Cash: { label: 'Receipt number', noun: 'receipt number', placeholder: 'Optional' },
+};
+
+const PERIODS = ['All time', 'Today', 'Yesterday', 'This week', 'Last week', 'This month', 'Last month', 'Pick dates'] as const;
+type Period = typeof PERIODS[number];
+
+function addDays(iso: string, n: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const date = new Date(y, m - 1, d + n);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function periodRange(period: Period, today: string): [string, string] {
+  const [y, m, d] = today.split('-').map(Number);
+  const weekday = (new Date(y, m - 1, d).getDay() + 6) % 7;
+  const monthStart = `${y}-${String(m).padStart(2, '0')}-01`;
+  if (period === 'Today') return [today, today];
+  if (period === 'Yesterday') return [addDays(today, -1), addDays(today, -1)];
+  if (period === 'This week') return [addDays(today, -weekday), today];
+  if (period === 'Last week') return [addDays(today, -weekday - 7), addDays(today, -weekday - 1)];
+  if (period === 'This month') return [monthStart, today];
+  if (period === 'Last month') {
+    const end = addDays(monthStart, -1);
+    return [`${end.slice(0, 8)}01`, end];
+  }
+  return ['', ''];
+}
+
+/** "₹25,000" for whole rupees, "₹25,000.50" otherwise. */
+function rupees(value: string | number | null | undefined): string {
+  const n = Number(value ?? 0);
+  if (!Number.isFinite(n)) return '₹0';
+  return `₹${n.toLocaleString('en-IN', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+}
+
+function daysBetween(from: string, to: string): number {
+  const [ay, am, ad] = from.split('-').map(Number);
+  const [by, bm, bd] = to.split('-').map(Number);
+  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86_400_000);
+}
+
+const emptyForm = {
+  customer: '',
+  lead: '',
+  invoice: '',
+  payment_type: 'Booking Advance' as PaymentType,
+  amount_inr: '',
+  payment_date: '',
+  method: 'NEFT' as Method,
+  reference_no: '',
+  notes: '',
+};
 
 export function SalesPaymentsPage() {
+  const { user } = useAuth();
+  const isOwner = Boolean(user?.roles.includes('Owner'));
   const { showSuccess, showError } = useToast();
+  const isPhone = useNarrowScreen(640);
+  const today = localToday();
+
   const [overview, setOverview] = useState<SalesPaymentsOverview | null>(null);
   const [companies, setCompanies] = useState<CompanyItem[]>([]);
   const [leads, setLeads] = useState<LeadItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [tab, setTab] = useState<'COLLECTIONS' | 'INVOICES'>('COLLECTIONS');
+  const [tab, setTab] = useState<'PAYMENTS' | 'INVOICES'>('PAYMENTS');
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'' | Status>('');
+  const [typeFilter, setTypeFilter] = useState<'' | PaymentType>('');
+  const [period, setPeriod] = useState<Period>('All time');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
+  const [onDay, setOnDay] = useState('');
+  const [page, setPage] = useState(1);
+  const [invoicePage, setInvoicePage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
 
-  const [selectedCollection, setSelectedCollection] = useState<SalesPaymentCollectionItem | null>(null);
+  const [selected, setSelected] = useState<SalesPaymentCollectionItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
-  const [form, setForm] = useState({
-    customer: '',
-    lead: '',
-    invoice: '',
-    payment_type: 'Booking Advance' as SalesPaymentCollectionItem['payment_type'],
-    amount_inr: '',
-    payment_date: new Date().toISOString().slice(0, 10),
-    method: 'NEFT' as SalesPaymentCollectionItem['method'],
-    reference_no: '',
-    notes: '',
-  });
+  const [form, setForm] = useState({ ...emptyForm });
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
   const loadData = async () => {
@@ -64,19 +133,78 @@ export function SalesPaymentsPage() {
       setOverview(ov);
       setCompanies(comps);
       setLeads(lds);
+      setSelected((current) => (current ? ov.collections.find((c) => c.id === current.id) || null : null));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load payment records.');
+      setError(err instanceof Error ? err.message : 'Failed to load payments.');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, []);
 
-  async function handleRecordCollection(e: React.FormEvent) {
+  /* ---------- the form ---------- */
+
+  function openRecord(prefill: Partial<typeof emptyForm> = {}) {
+    setForm({ ...emptyForm, payment_date: today, ...prefill });
+    setFormErrors({});
+    setModalOpen(true);
+  }
+
+  function recordForInvoice(inv: InvoiceRow) {
+    const customerId = inv.customer ?? companies.find((c) => c.name === inv.customer_name)?.id;
+    openRecord({
+      customer: customerId ? String(customerId) : '',
+      invoice: String(inv.id),
+      payment_type: 'Invoice Payment',
+      amount_inr: Number(inv.open_balance_inr) > 0 ? String(Number(inv.open_balance_inr)) : '',
+    });
+  }
+
+  function updateForm(patch: Partial<typeof emptyForm>) {
+    setForm((current) => ({ ...current, ...patch }));
+    setFormErrors((current) => {
+      const keys = Object.keys(patch).filter((key) => key in current);
+      if (!keys.length) return current;
+      const next = { ...current };
+      keys.forEach((key) => delete next[key]);
+      return next;
+    });
+  }
+
+  const invoices = (overview?.invoices || []) as InvoiceRow[];
+  const collections = overview?.collections || [];
+
+  const companyLeads = form.customer ? leads.filter((l) => String(l.company) === form.customer) : leads;
+  const companyInvoices = form.customer
+    ? invoices.filter((inv) => (inv.customer != null ? String(inv.customer) === form.customer
+      : inv.customer_name === companies.find((c) => String(c.id) === form.customer)?.name))
+    : [];
+  const sameReference = form.reference_no.trim()
+    ? collections.find((c) => c.reference_no && c.reference_no.trim().toLowerCase() === form.reference_no.trim().toLowerCase())
+    : undefined;
+
+  function formProblems() {
+    const problems: Record<string, string> = {};
+    if (!form.customer) problems.customer = 'Pick the company that paid.';
+    const amount = Number(form.amount_inr);
+    if (!form.amount_inr.trim() || !Number.isFinite(amount)) problems.amount_inr = 'Enter the amount received.';
+    else if (amount <= 0) problems.amount_inr = 'The amount must be more than zero.';
+    if (!form.payment_date) problems.payment_date = 'Pick the date the money came in.';
+    else if (form.payment_date > today) problems.payment_date = 'The date cannot be in the future.';
+    if (form.method !== 'Cash' && !form.reference_no.trim()) {
+      problems.reference_no = `Enter the ${REFERENCE_LABEL[form.method].noun} so the Owner can match it with the bank.`;
+    }
+    return problems;
+  }
+
+  async function handleRecord(e: React.FormEvent) {
     e.preventDefault();
+    const problems = formProblems();
+    setFormErrors(problems);
+    if (Object.keys(problems).length) return;
     setSaving(true);
     try {
       const created = await api.post<SalesPaymentCollectionItem>('/sales/crm/payments/', {
@@ -90,350 +218,596 @@ export function SalesPaymentsPage() {
         reference_no: form.reference_no.trim(),
         notes: form.notes.trim(),
       });
-      showSuccess(`Payment ${created.collection_number} recorded (${formatINR(created.amount_inr)}).`);
+      showSuccess(created.status === 'Pending Verification'
+        ? `${rupees(created.amount_inr)} recorded as ${created.collection_number}. The Owner will verify it.`
+        : `${rupees(created.amount_inr)} recorded as ${created.collection_number}.`);
       setModalOpen(false);
-      setForm({ ...form, amount_inr: '', reference_no: '', notes: '' });
       await loadData();
     } catch (err) {
-      showError(err instanceof Error ? err.message : 'Unable to record payment.');
+      const data = err instanceof ApiError && err.data && typeof err.data === 'object' ? err.data as Record<string, unknown> : {};
+      const fields: Record<string, string> = {};
+      Object.entries(data).forEach(([key, val]) => { if (Array.isArray(val) && val.length) fields[key] = String(val[0]); });
+      setFormErrors(fields);
+      showError(err instanceof Error ? err.message : 'Unable to record the payment.');
     } finally {
       setSaving(false);
     }
   }
 
-  if (loading && !overview) return <LoadingState label="Loading payments & receivables..." />;
+  /* ---------- lists ---------- */
+
+  const [dateFrom, dateTo] = onDay ? [onDay, onDay] : period === 'Pick dates' ? [customFrom, customTo] : periodRange(period, today);
+
+  const filteredPayments = useMemo(() => collections.filter((c) => {
+    if (statusFilter && c.status !== statusFilter) return false;
+    if (typeFilter && c.payment_type !== typeFilter) return false;
+    if (dateFrom && c.payment_date < dateFrom) return false;
+    if (dateTo && c.payment_date > dateTo) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      const hay = `${c.collection_number} ${c.customer_name} ${c.reference_no} ${c.method} ${c.payment_type} ${c.lead_code} ${c.invoice_number} ${c.notes}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }), [collections, statusFilter, typeFilter, dateFrom, dateTo, search]);
+
+  const filteredInvoices = invoices
+    .filter((inv) => {
+      if (!search.trim()) return true;
+      const q = search.trim().toLowerCase();
+      return `${inv.invoice_number} ${inv.customer_name} ${inv.order_number} ${inv.project_code} ${inv.status}`.toLowerCase().includes(q);
+    })
+    .sort((a, b) => Number(b.open_balance_inr) - Number(a.open_balance_inr) || (a.due_date || '').localeCompare(b.due_date || ''));
+
+  const paymentFiltersOn = Boolean(statusFilter || typeFilter || period !== 'All time' || onDay || search);
+
+  // Any filter change starts again at page 1.
+  useEffect(() => { setPage(1); }, [statusFilter, typeFilter, dateFrom, dateTo, search]);
+  useEffect(() => { setInvoicePage(1); }, [search]);
+  const visiblePayments = pageOf(filteredPayments, page, pageSize);
+  const visibleInvoices = pageOf(filteredInvoices, invoicePage, pageSize);
+  function clearFilters() {
+    setStatusFilter('');
+    setTypeFilter('');
+    setPeriod('All time');
+    setCustomFrom('');
+    setCustomTo('');
+    setOnDay('');
+    setSearch('');
+  }
+
+  function statusLabel(status: Status) {
+    if (status === 'Pending Verification') return isOwner ? 'To verify' : 'Waiting for Owner';
+    if (status === 'Verified') return 'Verified';
+    return 'Received';
+  }
+
+  function StatusPill({ status }: { status: Status }) {
+    const tone = status === 'Pending Verification' ? 'is-pending' : status === 'Verified' ? 'is-verified' : 'is-received';
+    const Icon = status === 'Pending Verification' ? Clock3 : BadgeCheck;
+    return <span className={`pay-status ${tone}`}><Icon size={12} aria-hidden="true" />{statusLabel(status)}</span>;
+  }
+
+  function leadLink(c: SalesPaymentCollectionItem) {
+    if (!c.lead_code) return null;
+    return c.lead
+      ? <Link className="pay-lead-link" to={`/sales/leads?lead=${c.lead}`} onClick={(e) => e.stopPropagation()}>{c.lead_code}</Link>
+      : <span>{c.lead_code}</span>;
+  }
+
+  if (loading && !overview) return <LoadingState label="Loading payments…" />;
   if (error && !overview) return <ErrorBanner message={error} onRetry={loadData} />;
   if (!overview) return null;
 
-  const { kpis, collections, invoices } = overview;
-  const totalInvoicedNum = Number(kpis.total_invoiced_inr || 0);
-  const totalPaidNum = Number(kpis.total_invoice_paid_inr || 0);
-  const recoveryPct = totalInvoicedNum > 0 ? Math.round((totalPaidNum / totalInvoicedNum) * 100) : 0;
-
-  const filteredCollections = collections.filter((c) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return `${c.collection_number} ${c.customer_name} ${c.reference_no} ${c.method} ${c.payment_type}`.toLowerCase().includes(q);
-  });
-
-  const filteredInvoices = invoices.filter((inv) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return `${inv.invoice_number} ${inv.customer_name} ${inv.order_number} ${inv.status}`.toLowerCase().includes(q);
-  });
+  const { kpis } = overview;
+  const pending = collections.filter((c) => c.status === 'Pending Verification');
+  const pendingTotal = pending.reduce((sum, c) => sum + Number(c.amount_inr), 0);
+  const invoicedNum = Number(kpis.total_invoiced_inr || 0);
+  const paidNum = Number(kpis.total_invoice_paid_inr || 0);
+  const recoveryPct = invoicedNum > 0 ? Math.round((paidNum / invoicedNum) * 100) : 0;
+  const openReceivable = Number(kpis.open_receivables_inr || 0);
+  const ref = REFERENCE_LABEL[form.method];
+  const sel = selected;
+  const tabPills = (
+    <TabPills
+      ariaLabel="Payments or invoices"
+      active={tab}
+      onChange={setTab}
+      items={[
+        { key: 'PAYMENTS', label: 'Payments received', count: collections.length },
+        { key: 'INVOICES', label: 'Invoices', count: invoices.length },
+      ]}
+    />
+  );
 
   return (
     <div>
       <PageHeader
-        title="Payments & Customer Receivables"
+        title="Payments"
+        meta={
+          <span className="lead-summary">
+            <strong>{collections.length === 1 ? '1 payment' : `${collections.length} payments`}</strong>
+            {' · '}{rupees(kpis.sales_collections_inr)} received
+            {openReceivable > 0 && <>{' · '}{rupees(kpis.open_receivables_inr)} due</>}
+            {pending.length > 0 && (
+              <>
+                {' · '}
+                {isOwner ? (
+                  <Link className="pay-summary-pending" to="/admin/receivables">{pending.length} to verify ({rupees(pendingTotal)})</Link>
+                ) : (
+                  <button type="button" className="pay-summary-pending" aria-pressed={statusFilter === 'Pending Verification'}
+                    onClick={() => { setTab('PAYMENTS'); setStatusFilter((v) => (v === 'Pending Verification' ? '' : 'Pending Verification')); }}>
+                    {pending.length} waiting for Owner
+                  </button>
+                )}
+              </>
+            )}
+          </span>
+        }
         actions={
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => {
-              setForm((prev) => ({
-                ...prev,
-                customer: prev.customer || (companies[0] ? String(companies[0].id) : ''),
-              }));
-              setModalOpen(true);
-            }}
-          >
-            <Plus size={16} />
-            <span>Record Payment Collection</span>
+          <button type="button" className="btn btn-primary" onClick={() => openRecord()}>
+            <Plus size={16} aria-hidden="true" />
+            <span>Record payment</span>
           </button>
         }
       />
 
       {error && <ErrorBanner message={error} onRetry={loadData} />}
 
-      <div className="kpi-grid">
+      <div className="kpi-grid pay-kpis stat-strip">
         <StatCard
-          label="Sales Collections"
-          value={formatINR(kpis.sales_collections_inr)}
-          sub={`${kpis.collections_count} payment receipts`}
+          label="Payments received"
+          value={rupees(kpis.sales_collections_inr)}
+          sub={pending.length
+            ? `${kpis.collections_count} payment${kpis.collections_count === 1 ? '' : 's'} · ${pending.length} ${isOwner ? 'to verify' : 'waiting for Owner'}`
+            : `${kpis.collections_count} payment${kpis.collections_count === 1 ? '' : 's'}`}
           icon={Wallet}
           tone="green"
-          onClick={() => setTab('COLLECTIONS')}
+          onClick={() => setTab('PAYMENTS')}
         />
         <StatCard
-          label="Total Invoiced"
-          value={formatINR(kpis.total_invoiced_inr)}
-          sub={`${kpis.invoices_count} customer invoices`}
+          label="Invoiced"
+          value={rupees(kpis.total_invoiced_inr)}
+          sub={`${kpis.invoices_count} invoice${kpis.invoices_count === 1 ? '' : 's'}`}
           icon={FileText}
           tone="blue"
           onClick={() => setTab('INVOICES')}
         />
         <StatCard
-          label="Invoice Payments Received"
-          value={formatINR(kpis.total_invoice_paid_inr)}
-          sub={`${recoveryPct}% invoice recovery`}
+          label="Received on invoices"
+          value={rupees(kpis.total_invoice_paid_inr)}
+          sub={invoicedNum > 0 ? `${recoveryPct}% of invoiced amount` : 'No invoices yet'}
           icon={CheckCircle2}
           tone="green"
           onClick={() => setTab('INVOICES')}
         />
         <StatCard
-          label="Open Receivables"
-          value={formatINR(kpis.open_receivables_inr)}
-          sub="Pending customer balance"
+          label="Still due"
+          value={rupees(kpis.open_receivables_inr)}
+          sub={openReceivable > 0 ? 'Customers still have to pay' : 'Nothing pending'}
           icon={IndianRupee}
-          alert={Number(kpis.open_receivables_inr) > 0}
+          alert={openReceivable > 0}
           tone="orange"
           onClick={() => setTab('INVOICES')}
         />
       </div>
 
-      {/* Collection Recovery Meter */}
-      <div className="card" style={{ padding: '12px 16px', marginBottom: 16 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
-          <span>Invoice Collection Progress</span>
-          <span className="num">
-            {formatINR(totalPaidNum)} of {formatINR(totalInvoicedNum)} ({recoveryPct}%)
-          </span>
-        </div>
-        <ProgressMeter value={totalPaidNum} max={Math.max(1, totalInvoicedNum)} color="#15803d" height={9} />
-      </div>
+      {tab === 'PAYMENTS' ? (
+        <>
+          <FilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search company, receipt, UTR, lead…"
+            tabs={tabPills}
+            activeFilters={[statusFilter, typeFilter, period !== 'All time' ? period : '', onDay].filter(Boolean).length}
+            filters={
+              <>
+                <SelectDropdown
+                  ariaLabel="Status"
+                  icon={BadgeCheck}
+                  value={statusFilter}
+                  defaultValue=""
+                  searchable={false}
+                  minWidth={150}
+                  onChange={(v) => setStatusFilter(v as '' | Status)}
+                  options={[
+                    { value: '', label: 'Any status' },
+                    { value: 'Pending Verification', label: isOwner ? 'To verify' : 'Waiting for Owner' },
+                    { value: 'Verified', label: 'Verified' },
+                    { value: 'Collected', label: 'Received' },
+                  ]}
+                />
+                <SelectDropdown
+                  ariaLabel="Kind of payment"
+                  icon={Tag}
+                  value={typeFilter}
+                  defaultValue=""
+                  searchable={false}
+                  minWidth={150}
+                  onChange={(v) => setTypeFilter(v as '' | PaymentType)}
+                  options={[{ value: '', label: 'Any kind' }, ...PAYMENT_TYPES.map((t) => ({ value: t, label: t }))]}
+                />
+                <SelectDropdown
+                  ariaLabel="When"
+                  icon={CalendarClock}
+                  value={period}
+                  defaultValue="All time"
+                  searchable={false}
+                  minWidth={140}
+                  onChange={(v) => { setPeriod(v as Period); if (v !== 'All time') setOnDay(''); }}
+                  options={PERIODS.map((p) => ({ value: p, label: p === 'Pick dates' ? 'Pick dates…' : p }))}
+                />
+                {period === 'Pick dates' && (
+                  <>
+                    <label className="row-actions act-range">
+                      From
+                      <CustomDatePicker compact ariaLabel="From date" value={customFrom} max={customTo || today} onChange={setCustomFrom} />
+                    </label>
+                    <label className="row-actions act-range">
+                      To
+                      <CustomDatePicker compact ariaLabel="To date" value={customTo} min={customFrom || undefined} max={today} onChange={setCustomTo} />
+                    </label>
+                  </>
+                )}
+                {period !== 'Pick dates' && (
+                  <CustomDatePicker compact ariaLabel="On this day" placeholder="On a day…" value={onDay} max={today}
+                    onChange={(d) => { setOnDay(d); if (d) setPeriod('All time'); }} />
+                )}
+                {paymentFiltersOn && <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>Clear</button>}
+              </>
+            }
+            rightSlot={
+              <span className="muted pay-shown">
+                {filteredPayments.length} shown · {rupees(filteredPayments.reduce((s, c) => s + Number(c.amount_inr), 0))}
+              </span>
+            }
+          />
 
-      <TabPills
-        ariaLabel="Payment Views"
-        active={tab}
-        onChange={setTab}
-        items={[
-          { key: 'COLLECTIONS', label: 'Sales Collections', count: collections.length },
-          { key: 'INVOICES', label: 'Customer Invoices & Balances', count: invoices.length },
-        ]}
-      />
-
-      <FilterBar
-        search={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Search receipt, company, UTR, invoice..."
-      />
-
-      {tab === 'COLLECTIONS' ? (
-        <DataTable<SalesPaymentCollectionItem>
-          rows={filteredCollections}
-          rowKey={(c) => c.id}
-          onRowClick={(c) => setSelectedCollection(c)}
-          emptyTitle="No payment collections recorded"
-          emptyDescription="Record booking advances, milestone payments, or invoice receipts collected from customers."
-          emptyAction={
-            <button type="button" className="btn btn-primary" onClick={() => setModalOpen(true)}>
-              <IndianRupee size={15} />
-              <span>Record Payment</span>
-            </button>
-          }
-          columns={[
-            { key: 'num', header: 'Receipt #', render: (c) => <strong>{c.collection_number}</strong> },
-            {
-              key: 'cust',
-              header: 'Company',
-              render: (c) => (
-                <div>
-                  <div style={{ fontWeight: 600 }}>{c.customer_name}</div>
-                  <div style={{ marginTop: 4 }}><StatusBadge status={c.customer_type} /></div>
-                </div>
-              ),
-            },
-            {
-              key: 'type',
-              header: 'Type & Link',
-              render: (c) => (
-                <div>
-                  <div>{c.payment_type}</div>
-                  <div style={{ fontSize: 12, color: '#64748b' }}>{c.lead_code || c.order_number || c.invoice_number || '-'}</div>
-                </div>
-              ),
-            },
-            { key: 'date', header: 'Date', render: (c) => <span className="num">{c.payment_date}</span> },
-            {
-              key: 'method',
-              header: 'Method & Ref',
-              render: (c) => (
-                <div>
-                  <div style={{ fontWeight: 600 }}>{c.method}</div>
-                  <div style={{ fontSize: 12, color: '#475569' }}>{c.reference_no || '-'}</div>
-                </div>
-              ),
-            },
-            {
-              key: 'amt',
-              header: 'Amount',
-              align: 'right',
-              render: (c) => <span className="num" style={{ fontWeight: 700, color: '#15803d' }}>{formatINR(c.amount_inr)}</span>,
-            },
-            { key: 'status', header: 'Status', render: (c) => <StatusBadge status={c.status} /> },
-          ]}
-        />
+          {collections.length === 0 ? (
+            <EmptyState
+              title="No payments recorded yet"
+              description="When a customer pays a booking advance or an invoice, record it here with the UTR or cheque number."
+              action={<button type="button" className="btn btn-primary" onClick={() => openRecord()}><IndianRupee size={15} /><span>Record payment</span></button>}
+            />
+          ) : filteredPayments.length === 0 ? (
+            <EmptyState
+              title="No payments match"
+              description="Nothing matches these filters."
+              action={<button type="button" className="btn btn-secondary" onClick={clearFilters}>Clear filters</button>}
+            />
+          ) : isPhone ? (
+            <ul className="pay-list">
+              {visiblePayments.map((c) => (
+                <li key={c.id}>
+                  <button type="button" className="pay-card" onClick={() => setSelected(c)}>
+                    <span className="pay-card-top">
+                      <strong className="pay-card-company">{c.customer_name}</strong>
+                      <strong className="num pay-amount">{rupees(c.amount_inr)}</strong>
+                    </span>
+                    <span className="pay-card-meta">
+                      {c.payment_type} · {c.method} · {formatDate(c.payment_date)}
+                    </span>
+                    <span className="pay-card-foot">
+                      <span className="pay-card-code">{c.collection_number}{c.lead_code ? ` · ${c.lead_code}` : ''}</span>
+                      <StatusPill status={c.status} />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <DataTable<SalesPaymentCollectionItem>
+              rows={visiblePayments}
+              rowKey={(c) => c.id}
+              onRowClick={(c) => setSelected(c)}
+              columns={[
+                {
+                  key: 'date',
+                  header: 'Date',
+                  render: (c) => <span className="pay-date">{formatDate(c.payment_date)}</span>,
+                },
+                {
+                  key: 'company',
+                  header: 'Company',
+                  render: (c) => (
+                    <span className="pay-company">
+                      <strong>{c.customer_name}</strong>
+                      <span className="pay-sub">{c.collection_number}{c.lead_code && <> · {leadLink(c)}</>}{c.invoice_number && ` · ${c.invoice_number}`}</span>
+                    </span>
+                  ),
+                },
+                { key: 'type', header: 'Kind', render: (c) => <span className="pay-kind">{c.payment_type}</span> },
+                {
+                  key: 'method',
+                  header: 'Paid by',
+                  render: (c) => (
+                    <span className="pay-method">
+                      <strong>{c.method}</strong>
+                      {c.reference_no && <span className="pay-sub">{c.reference_no}</span>}
+                    </span>
+                  ),
+                },
+                ...(isOwner ? [{
+                  key: 'by',
+                  header: 'Recorded by',
+                  render: (c: SalesPaymentCollectionItem) => <span className="pay-kind">{c.recorded_by_name || '—'}</span>,
+                }] : []),
+                {
+                  key: 'amt',
+                  header: 'Amount',
+                  align: 'right',
+                  render: (c) => <strong className="num pay-amount">{rupees(c.amount_inr)}</strong>,
+                },
+                { key: 'status', header: 'Status', render: (c) => <StatusPill status={c.status} /> },
+              ]}
+            />
+          )}
+          <Pager page={page} pageSize={pageSize} total={filteredPayments.length} onPage={setPage} onPageSize={setPageSize} noun="payments" />
+        </>
       ) : (
-        <DataTable<InvoiceItem>
-          rows={filteredInvoices}
-          rowKey={(inv) => inv.id}
-          emptyTitle="No customer invoices yet"
-          emptyDescription="Invoices generated by Finance appear here with live balances."
-          columns={[
-            { key: 'inv', header: 'Invoice #', render: (inv) => <strong>{inv.invoice_number}</strong> },
-            { key: 'cust', header: 'Customer', render: (inv) => <span style={{ fontWeight: 600 }}>{inv.customer_name}</span> },
-            {
-              key: 'ord',
-              header: 'Order / Project',
-              render: (inv) => (
-                <div>
-                  <div>{inv.order_number}</div>
-                  <div style={{ fontSize: 11, color: '#64748b' }}>{inv.project_code}</div>
-                </div>
-              ),
-            },
-            {
-              key: 'dates',
-              header: 'Issued / Due',
-              render: (inv) => (
-                <div style={{ fontSize: 12 }}>
-                  <div>Issued: {inv.issued_date}</div>
-                  <div className="muted">Due: {inv.due_date || '-'}</div>
-                </div>
-              ),
-            },
-            { key: 'total', header: 'Total (Incl. GST)', align: 'right', render: (inv) => <span className="num" style={{ fontWeight: 600 }}>{formatINR(inv.total_amount_inr)}</span> },
-            { key: 'paid', header: 'Paid', align: 'right', render: (inv) => <span className="num" style={{ color: '#15803d' }}>{formatINR(inv.paid_amount_inr)}</span> },
-            {
-              key: 'bal',
-              header: 'Open Balance',
-              align: 'right',
-              render: (inv) => (
-                <span className="num" style={{ fontWeight: 700, color: Number(inv.open_balance_inr) > 0 ? '#C2410C' : '#15803d' }}>
-                  {formatINR(inv.open_balance_inr)}
-                </span>
-              ),
-            },
-            { key: 'status', header: 'Status', render: (inv) => <StatusBadge status={inv.status} /> },
-          ]}
-        />
+        <>
+          {invoices.length > 0 && (
+            <div className="pay-invoice-summary">
+              <div className="pay-invoice-figures">
+                <span>Invoice collection</span>
+                <span className="num">{rupees(paidNum)} of {rupees(invoicedNum)} ({recoveryPct}%)</span>
+              </div>
+              <ProgressMeter value={paidNum} max={Math.max(1, invoicedNum)} color="#15803d" height={8} />
+            </div>
+          )}
+          <FilterBar search={search} onSearchChange={setSearch} searchPlaceholder="Search invoice, company, order…" tabs={tabPills} />
+          <DataTable<InvoiceRow>
+            rows={visibleInvoices}
+            rowKey={(inv) => inv.id}
+            emptyTitle="No invoices yet"
+            emptyDescription="Invoices made by Finance for your orders show here with what is still due."
+            columns={[
+              {
+                key: 'inv',
+                header: 'Invoice',
+                render: (inv) => (
+                  <span className="pay-company">
+                    <strong>{inv.invoice_number}</strong>
+                    <span className="pay-sub">{inv.order_number}{inv.project_code ? ` · ${inv.project_code}` : ''}</span>
+                  </span>
+                ),
+              },
+              { key: 'cust', header: 'Company', render: (inv) => <span className="pay-kind">{inv.customer_name}</span> },
+              {
+                key: 'due',
+                header: 'Due',
+                render: (inv) => {
+                  const late = inv.due_date && Number(inv.open_balance_inr) > 0 ? daysBetween(inv.due_date, today) : 0;
+                  return (
+                    <span className="pay-company">
+                      <span>{inv.due_date ? formatDate(inv.due_date) : '—'}</span>
+                      {late > 0
+                        ? <span className="pay-late">{late} day{late === 1 ? '' : 's'} late</span>
+                        : <span className="pay-sub">Issued {formatDate(inv.issued_date)}</span>}
+                    </span>
+                  );
+                },
+              },
+              { key: 'total', header: 'Total (with GST)', align: 'right', render: (inv) => <span className="num">{rupees(inv.total_amount_inr)}</span> },
+              { key: 'paid', header: 'Received', align: 'right', render: (inv) => <span className="num pay-green">{rupees(inv.paid_amount_inr)}</span> },
+              {
+                key: 'bal',
+                header: 'Still due',
+                align: 'right',
+                render: (inv) => (
+                  <strong className={`num ${Number(inv.open_balance_inr) > 0 ? 'pay-orange' : 'pay-green'}`}>
+                    {Number(inv.open_balance_inr) > 0 ? rupees(inv.open_balance_inr) : 'Paid'}
+                  </strong>
+                ),
+              },
+              {
+                key: 'act',
+                header: '',
+                render: (inv) => (Number(inv.open_balance_inr) > 0 ? (
+                  <button type="button" className="btn btn-secondary btn-sm pay-row-btn" onClick={() => recordForInvoice(inv)}>
+                    <Plus size={13} aria-hidden="true" /> Record payment
+                  </button>
+                ) : null),
+              },
+            ]}
+          />
+          <Pager page={invoicePage} pageSize={pageSize} total={filteredInvoices.length} onPage={setInvoicePage} onPageSize={setPageSize} noun="invoices" />
+        </>
       )}
 
       <DetailDrawer
-        open={Boolean(selectedCollection)}
-        onClose={() => setSelectedCollection(null)}
-        title={selectedCollection ? `Receipt ${selectedCollection.collection_number}` : ''}
-        subtitle={selectedCollection?.customer_name}
-        badge={selectedCollection ? <StatusBadge status={selectedCollection.status} /> : null}
+        open={Boolean(sel)}
+        onClose={() => setSelected(null)}
+        title={sel ? `${rupees(sel.amount_inr)} from ${sel.customer_name}` : ''}
+        subtitle={sel ? `${sel.collection_number} · ${sel.payment_type}` : undefined}
+        badge={sel ? <StatusPill status={sel.status} /> : null}
+        footer={sel && isOwner && sel.status === 'Pending Verification' ? (
+          <div className="lead-drawer-footer">
+            <Link className="btn btn-primary lead-drawer-primary" to="/admin/receivables">
+              <BadgeCheck size={14} aria-hidden="true" /> Verify in Receivables
+            </Link>
+          </div>
+        ) : null}
       >
-        {selectedCollection && (
+        {sel && (
           <>
-            <div className="card" style={{ padding: 14 }}>
-              <div className="muted" style={{ fontSize: 11, fontWeight: 600 }}>AMOUNT COLLECTED</div>
-              <div className="num" style={{ fontSize: 22, fontWeight: 700, color: '#15803d', marginTop: 4 }}>
-                {formatINR(selectedCollection.amount_inr)}
-              </div>
-              <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>
-                {selectedCollection.payment_type} via <strong>{selectedCollection.method}</strong> on {selectedCollection.payment_date}
-              </div>
+            <div className="lead-details-card pay-amount-card">
+              <div className="lead-detail-label">Amount received</div>
+              <div className="pay-big num">{rupees(sel.amount_inr)}</div>
+              <div className="pay-words">{amountInWords(sel.amount_inr)}</div>
             </div>
-            <div className="card" style={{ padding: 14, display: 'grid', gap: 8, fontSize: 13 }}>
-              <div><span className="muted">Company:</span> <strong>{selectedCollection.customer_name}</strong> ({selectedCollection.customer_type})</div>
-              <div><span className="muted">Reference / UTR:</span> {selectedCollection.reference_no || '-'}</div>
-              <div><span className="muted">Linked Lead:</span> {selectedCollection.lead_code || '-'}</div>
-              <div><span className="muted">Linked Order:</span> {selectedCollection.order_number || '-'}</div>
-              <div><span className="muted">Linked Invoice:</span> {selectedCollection.invoice_number || '-'}</div>
-              <div><span className="muted">Recorded By:</span> {selectedCollection.recorded_by_name || '-'}</div>
-              {selectedCollection.notes && (
-                <div style={{ paddingTop: 8, borderTop: '1px solid #f1f5f9' }}>{selectedCollection.notes}</div>
+
+            {sel.status === 'Pending Verification' && (
+              <div className="pay-wait-note">
+                <Clock3 size={15} aria-hidden="true" />
+                {isOwner
+                  ? <span>Recorded by {sel.recorded_by_name || 'a salesperson'}. Check it against the bank statement, then verify it in Receivables.</span>
+                  : <span>Waiting for the Owner to check this against the bank. You'll get a notification when it is verified.</span>}
+              </div>
+            )}
+
+            <div className="lead-details-card">
+              <div><div className="lead-detail-label">Date</div><div className="lead-detail-value">{formatDate(sel.payment_date)}</div></div>
+              <div><div className="lead-detail-label">Paid by</div><div className="lead-detail-value">{sel.method}</div></div>
+              {sel.reference_no && (
+                <div className="lead-detail-wide"><div className="lead-detail-label">{REFERENCE_LABEL[sel.method]?.label || 'Reference'}</div><div className="lead-detail-value">{sel.reference_no}</div></div>
               )}
+              {sel.lead_code && <div><div className="lead-detail-label">Lead</div><div className="lead-detail-value">{leadLink(sel)}</div></div>}
+              {sel.order_number && <div><div className="lead-detail-label">Order</div><div className="lead-detail-value">{sel.order_number}</div></div>}
+              {sel.invoice_number && <div><div className="lead-detail-label">Invoice</div><div className="lead-detail-value">{sel.invoice_number}</div></div>}
+              <div className="lead-detail-wide">
+                <div className="lead-detail-label">Recorded by</div>
+                <div className="lead-detail-value">{sel.recorded_by_name || '—'}<span className="muted"> · {new Date(sel.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span></div>
+              </div>
             </div>
+
+            {sel.notes && (
+              <>
+                <div className="lead-section-label">Notes</div>
+                <div className="lead-notes-card"><p className="lead-notes-text">{sel.notes}</p></div>
+              </>
+            )}
           </>
         )}
       </DetailDrawer>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Record Customer Payment Collection">
-        <form onSubmit={handleRecordCollection} style={{ display: 'grid', gap: 14 }}>
-          <div className="form-grid">
-            <div className="field">
-              <label>Company / Customer *</label>
-              <select className="select" required value={form.customer} onChange={(e) => setForm({ ...form, customer: e.target.value })}>
-                <option value="">-- Select Company --</option>
-                {companies.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name} ({c.company_type})</option>
-                ))}
-              </select>
+      <Modal open={modalOpen} onClose={() => { if (!saving) setModalOpen(false); }} title="Record payment">
+        <form onSubmit={handleRecord} noValidate className="lead-form">
+          <section className="lead-form-section">
+            <h3 className="lead-form-heading"><span>1</span> Who paid</h3>
+            <div className="form-grid">
+              <div className="field">
+                <label>Company *</label>
+                <SelectDropdown
+                  ariaLabel="Company"
+                  value={form.customer}
+                  placeholder="Pick the company…"
+                  searchable
+                  options={companies.map((c) => ({ value: String(c.id), label: c.name, subtext: c.company_type }))}
+                  onChange={(value) => {
+                    const leadStillFits = !form.lead || leads.find((l) => String(l.id) === form.lead)?.company?.toString() === value;
+                    updateForm({ customer: value, lead: leadStillFits ? form.lead : '', invoice: '' });
+                  }}
+                />
+                {formErrors.customer && <small className="field-error">{formErrors.customer}</small>}
+              </div>
+              <div className="field">
+                <label>Lead <span className="muted">(optional)</span></label>
+                <SelectDropdown
+                  ariaLabel="Lead"
+                  value={form.lead}
+                  placeholder={form.customer && companyLeads.length === 0 ? 'No leads for this company' : 'Pick the lead…'}
+                  searchable
+                  options={companyLeads.map((l) => ({
+                    value: String(l.id),
+                    label: `${l.lead_code} — ${l.title}`,
+                    subtext: form.customer ? l.stage : (l.company_display_name || l.company_name),
+                    keywords: `${l.company_display_name} ${l.company_name}`,
+                  }))}
+                  onChange={(value) => {
+                    const lead = leads.find((l) => String(l.id) === value);
+                    updateForm({ lead: value, ...(lead?.company && !form.customer ? { customer: String(lead.company) } : {}) });
+                  }}
+                />
+                {formErrors.lead && <small className="field-error">{formErrors.lead}</small>}
+              </div>
+            </div>
+            <div className="form-grid">
+              <div className="field">
+                <label>Kind of payment *</label>
+                <SelectDropdown ariaLabel="Kind of payment" value={form.payment_type} searchable={false} highlightWhenSet={false}
+                  options={PAYMENT_TYPES.map((t) => ({ value: t, label: t }))}
+                  onChange={(value) => updateForm({ payment_type: value as PaymentType })} />
+              </div>
+              {(companyInvoices.length > 0 || form.payment_type === 'Invoice Payment') && (
+                <div className="field">
+                  <label>Invoice {form.payment_type !== 'Invoice Payment' && <span className="muted">(optional)</span>}</label>
+                  <SelectDropdown
+                    ariaLabel="Invoice"
+                    value={form.invoice}
+                    placeholder={!form.customer ? 'Pick the company first' : companyInvoices.length ? 'Pick the invoice…' : 'No invoices for this company'}
+                    disabled={!companyInvoices.length}
+                    options={companyInvoices.map((inv) => ({
+                      value: String(inv.id),
+                      label: inv.invoice_number,
+                      subtext: `${rupees(inv.open_balance_inr)} still due`,
+                    }))}
+                    onChange={(value) => updateForm({ invoice: value })}
+                  />
+                  {formErrors.invoice && <small className="field-error">{formErrors.invoice}</small>}
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="lead-form-section">
+            <h3 className="lead-form-heading"><span>2</span> The payment</h3>
+            <div className="form-grid">
+              <div className="field">
+                <label htmlFor="pay-amount">Amount received *</label>
+                <div className="prod-rupee-input">
+                  <span aria-hidden="true">₹</span>
+                  <input id="pay-amount" className="input" type="number" inputMode="decimal" min="0" step="0.01" placeholder="e.g. 25000"
+                    value={form.amount_inr} aria-invalid={Boolean(formErrors.amount_inr)}
+                    onChange={(e) => updateForm({ amount_inr: e.target.value })} />
+                </div>
+                {formErrors.amount_inr
+                  ? <small className="field-error">{formErrors.amount_inr}</small>
+                  : Number(form.amount_inr) > 0 && <small className="pay-words-hint">{amountInWords(form.amount_inr)}</small>}
+              </div>
+              <div className="field">
+                <label>Date received *</label>
+                <CustomDatePicker ariaLabel="Date received" value={form.payment_date} max={today}
+                  onChange={(value) => updateForm({ payment_date: value })} />
+                <div className="pay-date-chips">
+                  <button type="button" className={`lead-quick-chip${form.payment_date === today ? ' active' : ''}`} onClick={() => updateForm({ payment_date: today })}>Today</button>
+                  <button type="button" className={`lead-quick-chip${form.payment_date === addDays(today, -1) ? ' active' : ''}`} onClick={() => updateForm({ payment_date: addDays(today, -1) })}>Yesterday</button>
+                </div>
+                {formErrors.payment_date && <small className="field-error">{formErrors.payment_date}</small>}
+              </div>
             </div>
             <div className="field">
-              <label>Payment Type *</label>
-              <select
-                className="select"
-                value={form.payment_type}
-                onChange={(e) => setForm({ ...form, payment_type: e.target.value as SalesPaymentCollectionItem['payment_type'] })}
-              >
-                {PAYMENT_TYPES.map((t) => (
-                  <option key={t} value={t}>{t}</option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label>Amount (INR) *</label>
-              <input
-                type="number"
-                step="0.01"
-                min="1"
-                required
-                className="input"
-                value={form.amount_inr}
-                onChange={(e) => setForm({ ...form, amount_inr: e.target.value })}
-              />
-            </div>
-            <div className="field">
-              <label>Payment Method *</label>
-              <select
-                className="select"
-                value={form.method}
-                onChange={(e) => setForm({ ...form, method: e.target.value as SalesPaymentCollectionItem['method'] })}
-              >
+              <label id="pay-method-label">Paid by *</label>
+              <div className="pay-methods" role="radiogroup" aria-labelledby="pay-method-label">
                 {PAYMENT_METHODS.map((m) => (
-                  <option key={m} value={m}>{m}</option>
+                  <button key={m} type="button" role="radio" aria-checked={form.method === m}
+                    className={`pay-method-chip${form.method === m ? ' active' : ''}`}
+                    onClick={() => updateForm({ method: m, reference_no: form.reference_no })}>
+                    {m}
+                  </button>
                 ))}
-              </select>
+              </div>
             </div>
             <div className="field">
-              <label>Payment Date *</label>
-              <CustomDatePicker
-                ariaLabel="Payment Date"
-                value={form.payment_date}
-                onChange={(val) => setForm({ ...form, payment_date: val })}
-              />
+              <label htmlFor="pay-ref">{ref.label}{form.method !== 'Cash' ? ' *' : ''}</label>
+              <input id="pay-ref" className="input" placeholder={ref.placeholder} value={form.reference_no}
+                aria-invalid={Boolean(formErrors.reference_no)}
+                onChange={(e) => updateForm({ reference_no: e.target.value })} />
+              {formErrors.reference_no && <small className="field-error">{formErrors.reference_no}</small>}
+              {!formErrors.reference_no && sameReference && (
+                <small className="pay-dup-warning">
+                  {sameReference.collection_number} ({rupees(sameReference.amount_inr)}, {sameReference.customer_name}) already has this reference. Make sure it is not recorded twice.
+                </small>
+              )}
             </div>
             <div className="field">
-              <label>Reference / UTR / Cheque No.</label>
-              <input className="input" placeholder="UTR or Cheque #" value={form.reference_no} onChange={(e) => setForm({ ...form, reference_no: e.target.value })} />
+              <label htmlFor="pay-notes">Notes</label>
+              <textarea id="pay-notes" className="textarea" rows={2} placeholder="e.g. 50% advance against PO 4512"
+                value={form.notes} onChange={(e) => updateForm({ notes: e.target.value })} />
             </div>
-            <div className="field">
-              <label>Linked Lead (Optional)</label>
-              <select className="select" value={form.lead} onChange={(e) => setForm({ ...form, lead: e.target.value })}>
-                <option value="">-- None --</option>
-                {leads.map((l) => (
-                  <option key={l.id} value={l.id}>{l.lead_code} — {l.title}</option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label>Linked Invoice (Optional)</label>
-              <select className="select" value={form.invoice} onChange={(e) => setForm({ ...form, invoice: e.target.value })}>
-                <option value="">-- None --</option>
-                {invoices.map((inv) => (
-                  <option key={inv.id} value={inv.id}>{inv.invoice_number} (Open: {formatINR(inv.open_balance_inr)})</option>
-                ))}
-              </select>
-            </div>
-          </div>
+          </section>
 
-          <div className="field">
-            <label>Notes</label>
-            <textarea className="textarea" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          </div>
+          {!isOwner && (
+            <p className="act-form-hint">The Owner checks every payment against the bank before it is marked verified.</p>
+          )}
 
-          <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Recording...' : 'Record Payment'}</button>
+          <div className="row-actions product-form-footer">
+            <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => setModalOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Record payment'}</button>
           </div>
         </form>
       </Modal>
     </div>
   );
 }
+

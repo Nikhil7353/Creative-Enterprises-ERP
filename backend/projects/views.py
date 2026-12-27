@@ -64,7 +64,7 @@ class ProjectViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         with transaction.atomic():
-            project = serializer.save(project_code=_next_project_code())
+            project = serializer.save(project_code=_next_project_code(), is_demo=False)
             log_audit(
                 actor=self.request.user,
                 module="projects",

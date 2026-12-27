@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from calendar import day_name
 from datetime import timedelta
 
 from django.contrib.auth.models import User
@@ -24,6 +25,10 @@ from .indiamart import (
     is_salesperson,
     mask_key,
     next_in_pool,
+    set_week_person,
+    today_ist,
+    week_person,
+    week_start,
     reassign,
     refresh_contacted,
     sync,
@@ -95,7 +100,11 @@ def salespeople():
 
 def serialize_settings(settings: IndiaMartSettings) -> dict:
     pool_ids = list(settings.assignment_pool.values_list("id", flat=True))
-    nxt = next_in_pool(settings)
+    weekly = settings.assignment_mode == IndiaMartSettings.MODE_WEEK
+    current = week_person(settings)
+    nxt = current if weekly else next_in_pool(settings)
+    first_day = week_start(today_ist(), settings)
+    weeks = [first_day + timedelta(days=7 * n) for n in range(4)] if current else []
     interval = max(5, settings.sync_interval_minutes)
     next_sync = None
     if settings.is_enabled:
@@ -108,6 +117,12 @@ def serialize_settings(settings: IndiaMartSettings) -> dict:
         "sync_interval_minutes": settings.sync_interval_minutes,
         "alert_after_hours": settings.alert_after_hours,
         "assignment_pool": pool_ids,
+        "assignment_mode": settings.assignment_mode,
+        "week_start_day": settings.week_start_day,
+        "week_person": current.id if current else None,
+        "week_plan": [
+            {"start": start, "end": start + timedelta(days=6), "name": display_name(week_person(settings, start))} for start in weeks
+        ],
         "pool_options": [
             {"id": u.id, "name": display_name(u), "username": u.username} for u in salespeople()
         ],
@@ -186,6 +201,36 @@ class IndiaMartSettingsView(APIView):
                     errors["assignment_pool"] = "Only active Sales users can receive IndiaMART leads."
                 else:
                     pool = users
+
+        if "assignment_mode" in data:
+            mode = data.get("assignment_mode")
+            if mode not in dict(IndiaMartSettings.MODE_CHOICES):
+                errors["assignment_mode"] = "Choose weekly turns or one lead each."
+            elif mode != settings.assignment_mode:
+                settings.assignment_mode = mode
+                changed.append(f"new buyers: {settings.get_assignment_mode_display().lower()}")
+
+        this_week = week_person(settings)
+        if "week_start_day" in data:
+            day = data.get("week_start_day")
+            if not isinstance(day, int) or isinstance(day, bool) or not 0 <= day <= 6:
+                errors["week_start_day"] = "Choose a day of the week."
+            elif day != settings.week_start_day:
+                settings.week_start_day = day
+                if this_week:
+                    set_week_person(settings, this_week)  # the person on duty today does not change
+                changed.append(f"week starts on {day_name[day]}")
+        pool_ids = {u.id for u in pool} if pool is not None else set(settings.assignment_pool.values_list("id", flat=True))
+        if "week_person" in data:
+            chosen = User.objects.filter(pk=data.get("week_person"), is_active=True).first() if str(data.get("week_person")).isdigit() else None
+            if chosen is None or chosen.id not in pool_ids:
+                errors["week_person"] = "Pick someone who is in the list for new leads."
+            elif chosen != this_week:
+                set_week_person(settings, chosen)
+                changed.append(f"this week: {display_name(chosen)}")
+        elif pool is not None and this_week and this_week.id in pool_ids:
+            # Adding or removing a colleague must not take the week away from the person who has it.
+            set_week_person(settings, this_week)
 
         if settings.is_enabled and not settings.test_mode and not settings.crm_key:
             errors.setdefault("crm_key", "Add the CRM key before turning on live sync.")

@@ -6,12 +6,32 @@ import { getDefaultRouteForUser } from '../config/rbac';
 import { useAuth } from '../context/AuthContext';
 import { ErrorBanner } from '../components/ui';
 
+// Remembers whether "Keep me signed in" was ticked last time on this device.
+const REMEMBER_PREF_KEY = 'ce_erp_keep_signed_in';
+
+// A single-page app never reloads after signing in, so browsers often miss the
+// login and skip their "Save password?" prompt. Chrome and Edge (desktop and
+// Android) let us hand the credential over directly; other browsers fall back
+// to detecting the form via its name/autocomplete attributes.
+async function offerToSavePassword(id: string, password: string, name: string) {
+  const PasswordCredentialCtor = (window as unknown as {
+    PasswordCredential?: new (data: { id: string; password: string; name?: string }) => Credential;
+  }).PasswordCredential;
+  if (!PasswordCredentialCtor || !navigator.credentials?.store) return;
+  try {
+    await navigator.credentials.store(new PasswordCredentialCtor({ id, password, name }));
+  } catch {
+    // Saving is optional; never block sign-in because of it.
+  }
+}
+
 export function LoginPage() {
   const { login, user } = useAuth();
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [remember, setRemember] = useState(() => localStorage.getItem(REMEMBER_PREF_KEY) === '1');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -20,7 +40,9 @@ export function LoginPage() {
     setError('');
     setSubmitting(true);
     try {
-      const signedUser = await login(username.trim(), password);
+      const signedUser = await login(username.trim(), password, remember);
+      localStorage.setItem(REMEMBER_PREF_KEY, remember ? '1' : '0');
+      await offerToSavePassword(username.trim(), password, signedUser.full_name);
       navigate(getDefaultRouteForUser(signedUser), { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid username or password.');
@@ -90,7 +112,7 @@ export function LoginPage() {
 
         {error && <ErrorBanner message={error} />}
 
-        <form className="login-form" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <form className="login-form" method="post" action="/login" autoComplete="on" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="field">
             <label htmlFor="login-username">Username</label>
             <div style={{ position: 'relative' }}>
@@ -101,7 +123,11 @@ export function LoginPage() {
               />
               <input
                 id="login-username"
+                name="username"
+                type="text"
                 autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
                 className="input"
                 style={{ paddingLeft: 32 }}
                 placeholder="Enter username"
@@ -123,6 +149,7 @@ export function LoginPage() {
               />
               <input
                 id="login-password"
+                name="password"
                 autoComplete="current-password"
                 type={showPassword ? 'text' : 'password'}
                 className="input"
@@ -159,6 +186,16 @@ export function LoginPage() {
               </button>
             </div>
           </div>
+
+          <label className="login-remember">
+            <input
+              type="checkbox"
+              name="remember"
+              checked={remember}
+              onChange={(e) => setRemember(e.target.checked)}
+            />
+            Keep me signed in on this device
+          </label>
 
           <button type="submit" className="btn btn-primary btn-touch" disabled={submitting} style={{ marginTop: 4 }}>
             {submitting ? 'Signing in...' : 'Sign In'}

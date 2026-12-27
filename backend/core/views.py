@@ -2,6 +2,8 @@ from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import authenticate
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.contrib.auth.models import update_last_login
 from django.contrib.auth.models import User
 from django.db.models import Q, Sum
@@ -51,16 +53,47 @@ class LoginView(APIView):
             return Response({"detail": "Invalid username or password."}, status=status.HTTP_401_UNAUTHORIZED)
         update_last_login(None, user)  # token logins don't record this on their own
         refresh = RefreshToken.for_user(user)
-        return Response({
+        payload = {
             "access": str(refresh.access_token),
-            "refresh": str(refresh),
             "user": UserSummarySerializer(user).data,
-        })
+        }
+        # "Keep me signed in on this device": only then does the browser get a
+        # refresh token, which lets it renew the 12-hour access token silently.
+        # Without it the user is signed out when the access token expires.
+        if request.data.get("remember") in (True, "true", "1", 1):
+            payload["refresh"] = str(refresh)
+        return Response(payload)
 
 
 class MeView(APIView):
     def get(self, request):
         return Response(UserSummarySerializer(request.user).data)
+
+
+class ChangePasswordView(APIView):
+    """Anyone signed in can change their own password; they must type the current one."""
+
+    def post(self, request):
+        user = request.user
+        current = request.data.get("current_password") or ""
+        new = request.data.get("new_password") or ""
+        if not current or not user.check_password(current):
+            raise ValidationError({"current_password": "That is not your current password."})
+        if not new:
+            raise ValidationError({"new_password": "Enter a new password."})
+        if new == current:
+            raise ValidationError({"new_password": "Choose a password different from the current one."})
+        try:
+            validate_password(new, user)
+        except DjangoValidationError as exc:
+            raise ValidationError({"new_password": list(exc.messages)}) from exc
+        user.set_password(new)
+        user.save(update_fields=["password"])
+        log_audit(
+            actor=user, module="admin", entity_type="User", entity_id=user.id,
+            entity_label=user.username, action="CHANGE_OWN_PASSWORD", is_demo=False,
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class UserListView(APIView):
@@ -151,11 +184,84 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
         from sales.scoping import activity_for
 
         # Everyone but the Owner sees only their own activity.
-        qs = activity_for(self.request.user, super().get_queryset())
-        mine = (self.request.query_params.get("mine") or "").lower()
+        qs = activity_for(self.request.user, super().get_queryset().select_related("actor"))
+        params = self.request.query_params
+        mine = (params.get("mine") or "").lower()
         if mine in ("1", "true", "yes"):
             qs = qs.filter(actor=self.request.user)
+        actor = params.get("actor") or ""
+        if actor.isdigit():
+            qs = qs.filter(actor_id=int(actor))
+        for key, lookup in (("date_from", "timestamp__date__gte"), ("date_to", "timestamp__date__lte")):
+            value = params.get(key)
+            if value:
+                try:
+                    qs = qs.filter(**{lookup: date.fromisoformat(value)})
+                except ValueError:
+                    raise ValidationError({key: "Use a date like 2026-12-25."})
         return qs
+
+    def list(self, request, *args, **kwargs):
+        """The whole list; ?limit=50&offset=100 for a slice; ?page=2&page_size=25 for a numbered page with its total."""
+        qs = self.filter_queryset(self.get_queryset())
+        page_size = request.query_params.get("page_size") or ""
+        if page_size.isdigit():
+            size = max(1, min(int(page_size), 200))
+            total = qs.count()
+            pages = max(1, -(-total // size))
+            page = request.query_params.get("page") or "1"
+            page = min(max(1, int(page)), pages) if page.isdigit() else 1
+            rows = list(qs[(page - 1) * size:page * size])
+            return Response({
+                "count": total,
+                "page": page,
+                "pages": pages,
+                "results": self.get_serializer(rows, many=True, context=self._link_context(rows)).data,
+            })
+        limit = request.query_params.get("limit") or ""
+        offset = request.query_params.get("offset") or ""
+        if limit.isdigit():
+            start = int(offset) if offset.isdigit() else 0
+            rows = list(qs[start:start + max(1, min(int(limit), 200))])
+        else:
+            rows = list(qs)
+        return Response(self.get_serializer(rows, many=True, context=self._link_context(rows)).data)
+
+    def _link_context(self, rows):
+        """A follow-up entry opens its lead, so look up the leads in one query."""
+        from sales.models import FollowUp
+
+        context = self.get_serializer_context()
+        ids = [int(r.entity_id) for r in rows if r.entity_type == "FollowUp" and str(r.entity_id).isdigit()]
+        context["followup_leads"] = {
+            str(fid): lead_id
+            for fid, lead_id in FollowUp.objects.filter(id__in=ids, lead__isnull=False).values_list("id", "lead_id")
+        }
+        return context
+
+    @action(detail=False, methods=["get"])
+    def overview(self, request):
+        """Counts for the page header and the choices for its filters."""
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from sales.scoping import activity_for
+
+        qs = activity_for(request.user, AuditLog.objects.all())
+        today = timezone.localdate()
+        week_start = today - timedelta(days=today.weekday())
+        people = {}
+        for uid, first, last, username in qs.exclude(actor=None).values_list(
+            "actor_id", "actor__first_name", "actor__last_name", "actor__username"
+        ).distinct():
+            people[uid] = f"{first} {last}".strip() or username
+        return Response({
+            "today": qs.filter(timestamp__date=today).count(),
+            "this_week": qs.filter(timestamp__date__gte=week_start).count(),
+            "people": [{"id": uid, "name": name} for uid, name in sorted(people.items(), key=lambda item: item[1].lower())],
+            "types": sorted(set(qs.values_list("entity_type", flat=True))),
+        })
 
 
 class GlobalSearchView(APIView):
@@ -176,17 +282,32 @@ class GlobalSearchView(APIView):
         is_sales_only = user_has_any_role(request.user, [ROLE_SALES]) and not user_has_any_role(request.user, [ROLE_OWNER])
 
         if user_has_any_role(request.user, [ROLE_OWNER, ROLE_SALES]):
-            for ld in leads_for(request.user, Lead.objects.all()).filter(
+            lead_match = (
                 Q(lead_code__icontains=q) | Q(title__icontains=q) | Q(company_name__icontains=q) | Q(company__name__icontains=q)
-            )[:5]:
-                results.append({"type": "Lead", "label": f"{ld.lead_code} — {ld.title}", "sub": f"{ld.stage} · {ld.company_type}", "link": "/sales/leads"})
+                | Q(product__name__icontains=q) | Q(product__code__icontains=q) | Q(product_lines__product__name__icontains=q) | Q(product_lines__custom_name__icontains=q)
+                | Q(contact__full_name__icontains=q) | Q(contact_name__icontains=q) | Q(contact_phone__icontains=q)
+            )
+            lead_ids = list(leads_for(request.user, Lead.objects.all()).filter(lead_match).values_list("id", flat=True).distinct()[:8])
+            for ld in Lead.objects.filter(id__in=lead_ids).select_related("company", "product").prefetch_related("product_lines__product").order_by("-id"):
+                products = [ld.product.name] if ld.product else []
+                products += [pl.display_name for pl in ld.product_lines.all() if pl.display_name and pl.display_name not in products]
+                company = ld.company.name if ld.company else ld.company_name
+                sub = " · ".join(x for x in [ld.stage, company, ", ".join(products)] if x)
+                results.append({"type": "Lead", "label": f"{ld.lead_code} — {ld.title}", "sub": sub, "link": f"/sales/leads?lead={ld.id}"})
             for tsk in tasks_for(request.user, SalesTask.objects.all()).filter(
                 Q(task_key__icontains=q) | Q(title__icontains=q) | Q(labels__icontains=q)
             )[:5]:
                 results.append({"type": "Task", "label": f"{tsk.task_key} — {tsk.title}", "sub": f"{tsk.status} · {tsk.priority}", "link": "/sales/tasks"})
-            for ct in contacts_for(request.user, SalesContact.objects.all()).filter(
+            product_leads = leads_for(request.user, Lead.objects.all()).filter(
+                Q(product__name__icontains=q) | Q(product__code__icontains=q) | Q(product_lines__product__name__icontains=q)
+                | Q(product_lines__custom_name__icontains=q)
+            ).values("id")
+            contact_match = (
                 Q(full_name__icontains=q) | Q(phone__icontains=q) | Q(company__name__icontains=q)
-            )[:5]:
+                | Q(leads__in=product_leads) | Q(additional_leads__in=product_leads)
+            )
+            contact_ids = list(contacts_for(request.user, SalesContact.objects.all()).filter(contact_match).values_list("id", flat=True).distinct()[:5])
+            for ct in SalesContact.objects.filter(id__in=contact_ids).select_related("company"):
                 results.append({"type": "Contact", "label": ct.full_name, "sub": ct.company.name if ct.company else ct.phone, "link": "/sales/contacts"})
             for prod in Product.objects.filter(Q(code__icontains=q) | Q(name__icontains=q) | Q(category__icontains=q))[:5]:
                 results.append({"type": "Product", "label": f"{prod.code} — {prod.name}", "sub": prod.category, "link": "/sales/products"})

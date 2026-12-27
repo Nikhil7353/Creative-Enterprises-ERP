@@ -37,11 +37,48 @@ class DemoConfigSerializer(serializers.ModelSerializer):
         return get_effective_today().isoformat()
 
 
+# Where an activity entry opens in the app. "{id}" is the record's id.
+AUDIT_LINKS = {
+    "Lead": "/sales/leads?lead={id}",
+    "SalesTask": "/sales/tasks?task={id}",
+    "Product": "/sales/products?product={id}",
+    "ProductCategory": "/sales/products",
+    "Quotation": "/sales/quotations?quote={id}",
+    "QuotationSettings": "/sales/quotations",
+    "SalesPaymentCollection": "/sales/payments",
+    "Customer": "/sales/companies",
+    "SalesContact": "/sales/contacts",
+    "LeadSource": "/sales/leads",
+    "User": "/admin/users",
+    "IndiaMART": "/admin/indiamart",
+}
+
+
 class AuditLogSerializer(serializers.ModelSerializer):
+    actor_name = serializers.SerializerMethodField()
+    link = serializers.SerializerMethodField()
+
+    def get_actor_name(self, obj):
+        user = obj.actor
+        if user is not None:
+            return user.get_full_name() or user.username
+        return obj.actor_username or "System"
+
+    def get_link(self, obj):
+        if obj.entity_type == "FollowUp":
+            lead_id = (self.context.get("followup_leads") or {}).get(obj.entity_id)
+            return f"/sales/leads?lead={lead_id}" if lead_id else "/sales/followups"
+        template = AUDIT_LINKS.get(obj.entity_type, "")
+        if "{id}" in template:
+            return template.format(id=obj.entity_id) if str(obj.entity_id).isdigit() else template.split("?")[0]
+        return template
+
     class Meta:
         model = AuditLog
         fields = [
             "id",
+            "actor_name",
+            "link",
             "actor_username",
             "actor_role",
             "timestamp",

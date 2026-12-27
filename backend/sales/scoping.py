@@ -8,8 +8,8 @@ don't create the same customer twice.
 
 from django.db.models import Q
 
-from core.models import ROLE_OWNER
-from core.permissions import user_has_any_role
+from core.models import ROLE_OWNER, ROLE_SALES
+from core.permissions import get_user_roles, user_has_any_role
 
 
 def sees_all_sales(user) -> bool:
@@ -52,6 +52,15 @@ def quotations_for(user, qs):
     if sees_all_sales(user):
         return qs
     return qs.filter(Q(created_by=user) | Q(lead__assigned_to=user)).distinct()
+
+
+def orders_for(user, qs):
+    """Salespeople see orders from their own quotations. Stores, Production and the rest need every order."""
+    if sees_all_sales(user) or set(get_user_roles(user)) - {ROLE_SALES}:
+        return qs
+    return qs.filter(
+        Q(created_by=user) | Q(source_quotation__created_by=user) | Q(source_quotation__lead__assigned_to=user)
+    ).distinct()
 
 
 def invoices_for(user, qs):

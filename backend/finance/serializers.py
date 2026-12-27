@@ -28,6 +28,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
     order_number = serializers.CharField(source="sales_order.order_number", read_only=True)
     project_code = serializers.CharField(source="project.project_code", read_only=True)
     customer_name = serializers.CharField(source="sales_order.customer.name", read_only=True)
+    customer = serializers.IntegerField(source="sales_order.customer_id", read_only=True)
     unit_code = serializers.CharField(source="sales_order.unit.code", read_only=True)
     open_balance_inr = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     payments = PaymentSerializer(many=True, read_only=True)
@@ -42,6 +43,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
             "project",
             "project_code",
             "customer_name",
+            "customer",
             "unit_code",
             "shipment",
             "billed_qty",

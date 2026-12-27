@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlarmClock,
   CalendarClock,
-  Copy,
+  ChevronRight,
   Edit2,
   Factory,
   FileText,
@@ -13,17 +13,42 @@ import {
   Megaphone,
   MessageSquare,
   MoreVertical,
+  Copy,
   PhoneCall,
   PlugZap,
   Plus,
-  Tag,
   Target,
   Trash2,
   Upload,
+  UserRound,
   X,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { callByText, shortDateTime } from './indiamart';
+import { QuickContactModal, QuickSourceModal, useLeadSources } from './QuickAddDialogs';
+import { LeadTimeline } from './LeadTimeline';
+import { CallAttempts, CallRuleNote } from './CallRule';
+import { DEAL_STAGES, DealCardLine, DealSummaryCard, DealTermsFields, dealPayload, dealProblems, dealServerErrors, initialDeal, type DealState } from './DealTerms';
+import {
+  FollowupChip,
+  OwnerInitials,
+  PhoneLink,
+  PriorityTag,
+  STAGE_TONE,
+  WhatsAppGlyph,
+  formatDate,
+  formatDateTime,
+  isFollowupOverdue,
+  isOpenLead,
+  leadMenuItems,
+  localToday,
+  telHref,
+  useCanDial,
+  useCopyPhone,
+  useNarrowScreen,
+  whatsappHref,
+  type LeadMenuAction,
+} from './leadUi';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import {
@@ -32,16 +57,15 @@ import {
   CustomTimePicker,
   DetailDrawer,
   ErrorBanner,
-  ActivityTimeline,
   FilterBar,
   LoadingState,
   Modal,
   PageHeader,
   SelectDropdown,
-  StatusBadge,
   TabPills,
   ViewToggle,
   formatINR,
+  formatINRShort,
   formatQty,
 } from '../../components/ui';
 import type {
@@ -53,17 +77,8 @@ import type {
   LeadStage,
   ProductItem,
   SalesContactItem,
-  UnitItem,
   UserSummary,
 } from '../../types/erp';
-
-interface LeadQuotationProject {
-  id: number;
-  project_code: string;
-  customer: number;
-  customer_name: string;
-  title: string;
-}
 
 const STAGES: LeadStage[] = ['New', 'Contacted', 'Qualified', 'Proposal Sent', 'Negotiation', 'Won', 'Lost'];
 /** Source line under a lead; IndiaMART leads not yet called show their call-by time. */
@@ -117,7 +132,6 @@ function IndiaMartEnquiryPanel({ lead, saving, onCalled }: { lead: LeadItem; sav
   );
 }
 
-const SOURCES = ['Cold Call', 'Website', 'IndiaMART', 'Referral', 'Trade Show', 'Walk-in', 'Repeat Client'];
 const PIPELINES = ['Online Leads'];
 const PRIORITIES: Array<LeadItem['priority']> = ['Low', 'Medium', 'High', 'Urgent'];
 
@@ -132,7 +146,7 @@ const emptyForm = {
   contact_phone: '',
   contact_email: '',
   additional_contacts: [] as string[],
-  product_lines: [{ product: '', quantity: '1' }],
+  product_lines: [{ product: '', quantity: '1', custom_name: '', custom: false }],
   estimated_value_inr: '',
   source: '',
   stage: '' as LeadStage,
@@ -153,30 +167,37 @@ function parseLeadTags(value: string) {
   return [...tags.values()];
 }
 
-function WhatsAppIcon() {
-  return (
-    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
-      <path
-        fill="#25D366"
-        d="M12 2.5a9.3 9.3 0 0 0-7.98 14.08L3 21l4.58-1.02A9.3 9.3 0 1 0 12 2.5Z"
-      />
-      <path
-        fill="#fff"
-        d="M8.18 7.08c-.25 0-.52.02-.76.2-.32.24-.94.91-.94 2.2 0 1.3.96 2.55 1.1 2.73.14.18 1.87 3 4.63 4.08 2.27.9 2.75.72 3.24.67.49-.05 1.58-.65 1.8-1.27.23-.63.23-1.17.16-1.28-.06-.12-.24-.19-.5-.32l-1.72-.85c-.23-.12-.4-.17-.57.1-.17.25-.65.82-.8.99-.14.17-.3.19-.53.07a6.95 6.95 0 0 1-2.05-1.27 7.7 7.7 0 0 1-1.42-1.76c-.15-.25-.02-.38.1-.5.11-.1.25-.29.37-.43.13-.15.17-.25.25-.42.08-.17.04-.32-.02-.45l-.77-1.86c-.2-.49-.4-.6-.7-.63-.13-.01-.28-.02-.42-.02Z"
-      />
-    </svg>
-  );
+const LOST_REASONS = ['Price', 'Competitor', 'Delivery time', 'No response', 'Requirement cancelled'];
+const FOLLOWUP_TYPES = ['Call', 'WhatsApp', 'Email', 'Site Visit', 'Demo / Meeting', 'Quotation Followup'] as const;
+type FollowupType = (typeof FOLLOWUP_TYPES)[number];
+const CLOSED_STAGES: LeadStage[] = ['Won', 'Lost'];
+type LeadForm = typeof emptyForm;
+
+/** Required lead fields, with the message shown under each one when it is left empty. */
+function leadFormProblems(form: LeadForm): Record<string, string> {
+  const problems: Record<string, string> = {};
+  if (!form.title.trim()) problems.title = 'Enter what the customer needs.';
+  if (!form.company_type) problems.company_type = 'Choose Industrial or Domestic.';
+  if (!form.contact && !form.additional_contacts.length && !form.contact_name.trim()) {
+    problems.contact_name = 'Pick a contact or type a name.';
+  }
+  if (!form.source) problems.source = 'Choose where this lead came from.';
+  if (!form.stage) problems.stage = 'Choose a stage.';
+  if (!form.priority) problems.priority = 'Choose a priority.';
+  if (!form.assigned_to) problems.assigned_to = 'Choose who owns this lead.';
+  if (!form.pipeline) problems.pipeline = 'Choose a pipeline.';
+  return problems;
 }
 
-function whatsappLink(phone: string) {
-  const digits = phone.replace(/\D/g, '');
-  return digits ? `https://wa.me/${digits}` : null;
+function FieldError({ message }: { message?: string }) {
+  return message ? <span className="field-error" role="alert">{message}</span> : null;
 }
 
 export function SalesLeadsPage() {
   const { user } = useAuth();
   const { showSuccess, showError } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const [leads, setLeads] = useState<LeadItem[]>([]);
   const [companies, setCompanies] = useState<CompanyItem[]>([]);
   const [contacts, setContacts] = useState<SalesContactItem[]>([]);
@@ -185,11 +206,19 @@ export function SalesLeadsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  const isOwner = Boolean(user?.roles.includes('Owner'));
+  const isNarrow = useNarrowScreen();
+  const canDial = useCanDial(); // phone/tablet: tel: links; computer: copy the number instead
+  const copyPhone = useCopyPhone();
   const [viewMode, setViewMode] = useState<'BOARD' | 'TABLE'>('BOARD');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [sourceFilter, setSourceFilter] = useState<string>('ALL');
+  const [ownerFilter, setOwnerFilter] = useState<string>('ALL');
+  const [quickFilter, setQuickFilter] = useState<'ALL' | 'OVERDUE' | 'HOT'>('ALL');
+  const [openClosedColumns, setOpenClosedColumns] = useState<LeadStage[]>([]);
   const [search, setSearch] = useState('');
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
   const [selectedLead, setSelectedLead] = useState<LeadItem | null>(null);
   const [drawerFollowups, setDrawerFollowups] = useState<FollowUpItem[]>([]);
@@ -203,6 +232,9 @@ export function SalesLeadsPage() {
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const { sources: SOURCES, add: addSource } = useLeadSources();
+  const [quickSource, setQuickSource] = useState<string | null>(null);
+  const [quickContact, setQuickContact] = useState<string | null>(null);
   const [newCompanyModalOpen, setNewCompanyModalOpen] = useState(false);
   const [savingCompany, setSavingCompany] = useState(false);
   const [companySearchLoading, setCompanySearchLoading] = useState(false);
@@ -256,10 +288,16 @@ export function SalesLeadsPage() {
   const [stageNext, setStageNext] = useState<LeadStage>('Contacted');
   const [stageNote, setStageNote] = useState('');
   const [lostReason, setLostReason] = useState('');
+  const [stageDeal, setStageDeal] = useState<DealState | null>(null);
+  const [stageDealErrors, setStageDealErrors] = useState<Record<string, string>>({});
+  useEffect(() => {
+    setStageDeal(stageModalLead ? initialDeal(stageModalLead) : null);
+    setStageDealErrors({});
+  }, [stageModalLead]);
 
   const [followupLead, setFollowupLead] = useState<LeadItem | null>(null);
   const [fuSubject, setFuSubject] = useState('');
-  const [fuType, setFuType] = useState<'Call' | 'Email' | 'WhatsApp' | 'Site Visit' | 'Demo / Meeting' | 'Quotation Followup'>('Call');
+  const [fuType, setFuType] = useState<FollowupType>('Call');
   const [fuDate, setFuDate] = useState('');
   const [fuTime, setFuTime] = useState('11:00');
   const [actionMenu, setActionMenu] = useState<{
@@ -276,22 +314,6 @@ export function SalesLeadsPage() {
   const [deleteLead, setDeleteLead] = useState<LeadItem | null>(null);
   const [deleteSaving, setDeleteSaving] = useState(false);
   const [cloneSource, setCloneSource] = useState<LeadItem | null>(null);
-  const [quotationLead, setQuotationLead] = useState<LeadItem | null>(null);
-  const [quotationProjects, setQuotationProjects] = useState<LeadQuotationProject[]>([]);
-  const [quotationUnits, setQuotationUnits] = useState<UnitItem[]>([]);
-  const [quotationLoading, setQuotationLoading] = useState(false);
-  const [quotationError, setQuotationError] = useState('');
-  const [quotationSaving, setQuotationSaving] = useState(false);
-  const [quotationForm, setQuotationForm] = useState({
-    project: '',
-    title: '',
-    product: '',
-    quantity: '1',
-    unit: '',
-    selling_price_inr: '',
-    promised_delivery_date: '',
-    notes: '',
-  });
 
   const handleCompanySearch = useCallback(async (q: string) => {
     setCompanySearchLoading(true);
@@ -412,8 +434,8 @@ export function SalesLeadsPage() {
       return;
     }
     const rect = event.currentTarget.getBoundingClientRect();
-    const width = 204;
-    const height = 420;
+    const width = 232;
+    const height = 480;
     setActionMenu({
       lead,
       top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8)),
@@ -433,21 +455,99 @@ export function SalesLeadsPage() {
     setSearchParams(next, { replace: true });
   }, [searchParams, leads, loading]);
 
+  // /sales/leads?stage=Won (from the dashboard cards) opens the table on that stage.
   useEffect(() => {
-    if (searchParams.get('new') === '1') {
-      openCreate();
-      const next = new URLSearchParams(searchParams);
-      next.delete('new');
-      setSearchParams(next, { replace: true });
+    const stage = searchParams.get('stage');
+    if (!stage) return;
+    if ((STAGES as string[]).includes(stage)) {
+      setViewMode('TABLE');
+      setStageFilter(stage);
     }
+    const next = new URLSearchParams(searchParams);
+    next.delete('stage');
+    setSearchParams(next, { replace: true });
   }, [searchParams]);
 
-  function openCreate() {
+  // /sales/leads?new=1 opens the New Lead form; &product=<id> (from the Products page)
+  // puts that product on the first line, so it waits for the products to load.
+  useEffect(() => {
+    if (searchParams.get('new') !== '1') return;
+    const productId = searchParams.get('product');
+    if (productId && loading) return;
+    const product = productId ? products.find((item) => String(item.id) === productId) : undefined;
+    openCreate(product);
+    const next = new URLSearchParams(searchParams);
+    next.delete('new');
+    next.delete('product');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, loading]);
+
+  function openCreate(product?: ProductItem) {
     setEditingLead(null);
     setCloneSource(null);
     setDocumentFile(null);
-    setForm({ ...emptyForm });
+    setFormErrors({});
+    const canOwn = user && (user.roles.includes('Owner') || user.roles.includes('Sales'));
+    setForm({
+      ...emptyForm,
+      // With a single pipeline there is nothing to choose, so it is set for the user.
+      pipeline: PIPELINES.length === 1 ? PIPELINES[0] : '',
+      stage: 'New',
+      priority: 'Medium',
+      assigned_to: canOwn ? String(user!.id) : '',
+      ...(product ? {
+        title: `${product.name} enquiry`,
+        product_lines: [{ product: String(product.id), quantity: '1', custom_name: '', custom: false }],
+        estimated_value_inr: Number(product.base_selling_price_inr) > 0 ? Number(product.base_selling_price_inr).toFixed(2) : '',
+      } : {}),
+    });
     setModalOpen(true);
+  }
+
+  /** Change form fields and clear the red error under each one that was changed. */
+  function updateForm(patch: Partial<LeadForm>) {
+    setForm((current) => ({ ...current, ...patch }));
+    setFormErrors((current) => {
+      const keys = Object.keys(patch).filter((key) => key in current);
+      if (!keys.length) return current;
+      const next = { ...current };
+      keys.forEach((key) => delete next[key]);
+      return next;
+    });
+  }
+
+  function openFollowup(lead: LeadItem) {
+    setFollowupLead(lead);
+    setFuSubject(`Follow up: ${lead.title}`);
+    setFuDate(lead.next_followup_date && lead.next_followup_date >= localToday() ? lead.next_followup_date : localToday());
+  }
+
+  function openStage(lead: LeadItem) {
+    setStageModalLead(lead);
+    setStageNext(lead.stage);
+    setLostReason('');
+  }
+
+  function runMenuAction(action: LeadMenuAction, lead: LeadItem) {
+    setActionMenu(null);
+    switch (action) {
+      case 'stage': openStage(lead); break;
+      case 'followup': openFollowup(lead); break;
+      case 'quotation': void openCreateQuotation(lead); break;
+      case 'note': setNoteLead(lead); setNoteText(''); break;
+      case 'tags': setTagLead(lead); setTagText((lead.tags || []).join(', ')); break;
+      case 'edit': openEdit(lead); break;
+      case 'clone': openClone(lead); break;
+      case 'delete': setDeleteLead(lead); break;
+      case 'call': if (lead.contact_phone) void copyPhone(lead.contact_phone); break; // only a button on a computer
+      default: break; // WhatsApp, email, and Call on a phone are plain links
+    }
+  }
+
+  function toggleClosedColumn(stage: LeadStage) {
+    setOpenClosedColumns((current) => (
+      current.includes(stage) ? current.filter((s) => s !== stage) : [...current, stage]
+    ));
   }
 
   function formFromLead(ld: LeadItem) {
@@ -463,10 +563,15 @@ export function SalesLeadsPage() {
       contact_email: ld.contact_email || '',
       additional_contacts: (ld.additional_contacts || []).map(String),
       product_lines: ld.product_lines?.length
-        ? ld.product_lines.map((line) => ({ product: line.product ? String(line.product) : '', quantity: line.quantity || '1' }))
+        ? ld.product_lines.map((line) => ({
+            product: line.product ? String(line.product) : '',
+            quantity: line.quantity || '1',
+            custom_name: line.product ? '' : line.custom_name || '',
+            custom: !line.product && Boolean(line.custom_name),
+          }))
         : ld.product
-          ? [{ product: String(ld.product), quantity: ld.quantity || '1' }]
-          : [{ product: '', quantity: '1' }],
+          ? [{ product: String(ld.product), quantity: ld.quantity || '1', custom_name: '', custom: false }]
+          : [{ product: '', quantity: '1', custom_name: '', custom: false }],
       estimated_value_inr: ld.estimated_value_inr || '',
       source: ld.source,
       stage: ld.stage,
@@ -483,6 +588,7 @@ export function SalesLeadsPage() {
     setEditingLead(ld);
     setCloneSource(null);
     setDocumentFile(null);
+    setFormErrors({});
     setForm(formFromLead(ld));
     setModalOpen(true);
   }
@@ -492,6 +598,7 @@ export function SalesLeadsPage() {
     setEditingLead(null);
     setCloneSource(ld);
     setDocumentFile(null);
+    setFormErrors({});
     setForm({
       ...formFromLead(ld),
       stage: 'New',
@@ -503,7 +610,8 @@ export function SalesLeadsPage() {
 
   function updateProductLines(productLines: typeof form.product_lines) {
     const estimatedValue = productLines.reduce((total, line) => {
-      const product = products.find((item) => String(item.id) === line.product);
+      // Custom items have no list price, so they add nothing; the salesperson types the value.
+      const product = line.custom ? undefined : products.find((item) => String(item.id) === line.product);
       return total + (product ? Number(product.base_selling_price_inr) * Number(line.quantity || 0) : 0);
     }, 0);
     setForm((current) => ({
@@ -515,19 +623,23 @@ export function SalesLeadsPage() {
 
   async function handleSaveLead(e: React.FormEvent) {
     e.preventDefault();
-    if (!form.pipeline || !form.assigned_to || !form.company_type || !form.source || !form.stage || !form.priority) {
-      showError('Please select all required lead fields before saving.');
+    const problems = leadFormProblems(form);
+    setFormErrors(problems);
+    if (Object.keys(problems).length) {
+      const count = Object.keys(problems).length;
+      showError(`${count} required field${count === 1 ? ' is' : 's are'} missing. They are marked in red.`);
       return;
     }
     setSaving(true);
     try {
       const productLines = form.product_lines
-        .filter((line) => line.product && Number(line.quantity) > 0)
+        .filter((line) => (line.custom ? line.custom_name.trim() : line.product) && Number(line.quantity) > 0)
         .map((line) => ({
-          product: Number(line.product),
+          product: line.custom ? null : Number(line.product),
+          custom_name: line.custom ? line.custom_name.trim() : '',
           quantity: Number(line.quantity).toFixed(3),
         }));
-      const firstProductLine = productLines[0];
+      const firstProductLine = productLines.find((line) => line.product !== null);
       const payload = {
         title: form.title.trim(),
         pipeline: form.pipeline,
@@ -606,12 +718,20 @@ export function SalesLeadsPage() {
   async function handleStageSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!stageModalLead) return;
+    const withDeal = DEAL_STAGES.includes(stageNext) && stageDeal;
+    const withReceived = stageNext === 'Won';
+    if (withDeal && stageDeal) {
+      const problems = dealProblems(stageDeal, stageModalLead, withReceived);
+      setStageDealErrors(problems);
+      if (Object.keys(problems).length) return;
+    }
     setSaving(true);
     try {
       await api.post(`/sales/crm/leads/${stageModalLead.id}/change_stage/`, {
         stage: stageNext,
         lost_reason: lostReason.trim(),
         notes: stageNote.trim(),
+        ...(withDeal && stageDeal ? { deal: dealPayload(stageDeal, withReceived) } : {}),
       });
       showSuccess(`${stageModalLead.lead_code} moved to ${stageNext}.`);
       setStageModalLead(null);
@@ -620,7 +740,9 @@ export function SalesLeadsPage() {
       await loadAll();
       setDrawerReloadKey((key) => key + 1);
     } catch (err) {
-      showError(err instanceof Error ? err.message : 'Unable to change lead stage.');
+      const mapped = dealServerErrors(err);
+      if (Object.keys(mapped).length) setStageDealErrors(mapped);
+      else showError(err instanceof Error ? err.message : 'Unable to change lead stage.');
     } finally {
       setSaving(false);
     }
@@ -652,83 +774,10 @@ export function SalesLeadsPage() {
     }
   }
 
-  async function openCreateQuotation(lead: LeadItem) {
+  function openCreateQuotation(lead: LeadItem) {
+    // One quotation form for the whole app: the Quotations page, with this lead filled in.
     setActionMenu(null);
-    setQuotationLead(lead);
-    setQuotationProjects([]);
-    setQuotationUnits([]);
-    setQuotationLoading(true);
-    setQuotationError('');
-    try {
-      const [projects, units] = await Promise.all([
-        api.get<LeadQuotationProject[]>('/projects/list/'),
-        api.get<UnitItem[]>('/masters/units/'),
-      ]);
-      const matchingProjects = lead.company
-        ? projects.filter((project) => project.customer === lead.company)
-        : projects;
-      const firstProductLine = lead.product_lines?.find((line) => line.product) || null;
-      const productId = lead.product || firstProductLine?.product || null;
-      const product = products.find((item) => item.id === productId);
-      const quantity = firstProductLine?.quantity || lead.quantity || '1';
-      const defaultPrice = lead.product_lines?.length === 1 && Number(lead.estimated_value_inr) > 0
-        ? lead.estimated_value_inr
-        : product
-          ? (Number(product.base_selling_price_inr) * Number(quantity)).toFixed(2)
-          : '';
-
-      setQuotationProjects(projects);
-      setQuotationUnits(units);
-      setQuotationForm({
-        project: matchingProjects[0] ? String(matchingProjects[0].id) : '',
-        title: lead.title,
-        product: productId ? String(productId) : '',
-        quantity,
-        unit: product ? String(product.unit) : units[0] ? String(units[0].id) : '',
-        selling_price_inr: defaultPrice,
-        promised_delivery_date: '',
-        notes: `Created from lead ${lead.lead_code}.`,
-      });
-    } catch (err) {
-      setQuotationError(err instanceof Error ? err.message : 'Unable to load project and unit options.');
-    } finally {
-      setQuotationLoading(false);
-    }
-  }
-
-  async function handleCreateQuotation(e: React.FormEvent) {
-    e.preventDefault();
-    if (!quotationLead) return;
-    const allowedProjects = quotationLead.company
-      ? quotationProjects.filter((project) => project.customer === quotationLead.company)
-      : quotationProjects;
-    const project = allowedProjects.find((item) => String(item.id) === quotationForm.project);
-    if (!project) {
-      setQuotationError('Select an existing project for this lead before creating the quotation.');
-      return;
-    }
-    setQuotationSaving(true);
-    setQuotationError('');
-    try {
-      const quotation = await api.post<{ quote_number: string }>('/sales/quotations/', {
-        lead: quotationLead.id,
-        project: project.id,
-        customer: project.customer,
-        product: quotationForm.product ? Number(quotationForm.product) : null,
-        title: quotationForm.title.trim(),
-        quantity: Number(quotationForm.quantity).toFixed(3),
-        unit: Number(quotationForm.unit),
-        selling_price_inr: Number(quotationForm.selling_price_inr).toFixed(2),
-        promised_delivery_date: quotationForm.promised_delivery_date || null,
-        notes: quotationForm.notes.trim(),
-      });
-      showSuccess(`Quotation ${quotation.quote_number} created.`);
-      setQuotationLead(null);
-    } catch (err) {
-      setQuotationError(err instanceof Error ? err.message : 'Unable to create quotation.');
-    } finally {
-      setQuotationSaving(false);
-    }
+    navigate(`/sales/quotations?new=1&lead=${lead.id}`);
   }
 
   async function handleAddLeadNote(e: React.FormEvent) {
@@ -786,20 +835,33 @@ export function SalesLeadsPage() {
     .sort((a, b) => a.indiamart!.due_at.localeCompare(b.indiamart!.due_at));
   const indiamartLate = indiamartWaiting.filter((ld) => callByText(ld.indiamart!.due_at).late).length;
 
-  const filtered = leads.filter((ld) => {
-
-    if (viewMode === 'TABLE' && stageFilter !== 'ALL' && ld.stage !== stageFilter) return false;
+  const searchDigits = search.replace(/\D/g, '');
+  const matchesFilters = (ld: LeadItem, skipQuick = false) => {
     if (typeFilter !== 'ALL' && ld.company_type !== typeFilter) return false;
     if (sourceFilter !== 'ALL' && ld.source !== sourceFilter) return false;
+    if (ownerFilter !== 'ALL' && String(ld.assigned_to ?? '') !== ownerFilter) return false;
+    if (!skipQuick && quickFilter === 'OVERDUE' && !isFollowupOverdue(ld)) return false;
+    if (!skipQuick && quickFilter === 'HOT' && !(isOpenLead(ld) && (ld.priority === 'High' || ld.priority === 'Urgent'))) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
       const lineProductNames = ld.product_lines?.map((line) => line.product_name).join(' ') || '';
       const additionalContactNames = ld.additional_contact_names?.join(' ') || '';
       const hay = `${ld.lead_code} ${ld.title} ${ld.company_display_name} ${ld.contact_display_name} ${additionalContactNames} ${ld.product_name} ${lineProductNames} ${(ld.tags || []).join(' ')}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+      // Phone numbers are matched on digits alone, so "98220 41567" finds "+91-9822041567".
+      const phoneHit = searchDigits.length >= 3 && (ld.contact_phone || '').replace(/\D/g, '').includes(searchDigits);
+      if (!hay.includes(q) && !phoneHit) return false;
     }
     return true;
+  };
+  const filtered = leads.filter((ld) => {
+    if (viewMode === 'TABLE' && stageFilter !== 'ALL' && ld.stage !== stageFilter) return false;
+    return matchesFilters(ld);
   });
+  const baseForQuick = leads.filter((ld) => matchesFilters(ld, true));
+  const overdueCount = baseForQuick.filter(isFollowupOverdue).length;
+  const hotCount = baseForQuick.filter((ld) => isOpenLead(ld) && (ld.priority === 'High' || ld.priority === 'Urgent')).length;
+  const openLeads = filtered.filter(isOpenLead);
+  const openValue = openLeads.reduce((sum, ld) => sum + Number(ld.estimated_value_inr || 0), 0);
 
   const filteredContacts = form.company
     ? contacts.filter((c) => String(c.company || '') === form.company)
@@ -808,22 +870,72 @@ export function SalesLeadsPage() {
   const nextDrawerFollowup = drawerFollowups
     .filter((followup) => followup.status === 'Pending' || followup.status === 'Rescheduled')
     .sort((a, b) => `${a.due_date} ${a.due_time}`.localeCompare(`${b.due_date} ${b.due_time}`))[0];
-  const quotationProjectsForLead = quotationLead?.company
-    ? quotationProjects.filter((project) => project.customer === quotationLead.company)
-    : quotationProjects;
-  const selectedQuotationProject = quotationProjectsForLead.find(
-    (project) => String(project.id) === quotationForm.project,
+  const ownerOptions = users.filter((u) => u.roles.includes('Owner') || u.roles.includes('Sales'));
+
+  const renderMenuTrigger = (ld: LeadItem, className = 'lead-action-trigger') => (
+    <button
+      type="button"
+      className={className}
+      title="Lead actions"
+      aria-label={`Actions for ${ld.lead_code}`}
+      aria-haspopup="menu"
+      aria-expanded={actionMenu?.lead.id === ld.id}
+      aria-controls={actionMenu?.lead.id === ld.id ? `lead-actions-${ld.id}` : undefined}
+      data-lead-action-surface
+      onClick={(event) => toggleLeadActionMenu(event, ld)}
+    >
+      <MoreVertical size={16} />
+    </button>
   );
-  const actionLead = actionMenu?.lead;
-  const actionWhatsappHref = actionLead ? whatsappLink(actionLead.contact_phone) : null;
-  const actionEmailHref = actionLead?.contact_email ? `mailto:${actionLead.contact_email}` : null;
+
+  /** Computer only: the contact's number with a copy mark, e.g. "07353287875 ⧉". */
+  const renderPhoneLine = (ld: LeadItem) => (
+    !canDial && telHref(ld.contact_phone) ? (
+      <div className="lead-card-phone" onClick={(e) => e.stopPropagation()}>
+        <PhoneLink phone={ld.contact_phone} />
+      </div>
+    ) : null
+  );
+
+  const renderCallButton = (ld: LeadItem) => {
+    const href = telHref(ld.contact_phone);
+    // On a computer the number itself is shown (renderPhoneLine) and copies on click; the call button is phone-only.
+    if (!href || !canDial) return null;
+    return (
+      <a
+        className="lead-call-btn"
+        href={href}
+        title={`Call ${ld.contact_phone}`}
+        aria-label={`Call ${ld.contact_display_name || ld.contact_phone}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <PhoneCall size={13} />
+      </a>
+    );
+  };
 
   return (
     <div>
       <PageHeader
-        title="Leads & Campaign Pipeline"
+        title="Leads"
+        meta={
+          !loading && (
+            <span className="lead-summary">
+              <strong>{openLeads.length} open</strong>
+              {' · '}{formatINRShort(openValue)} in pipeline
+              {overdueCount > 0 && (
+                <>
+                  {' · '}
+                  <button type="button" className="lead-summary-overdue" onClick={() => setQuickFilter('OVERDUE')}>
+                    {overdueCount} follow-up{overdueCount === 1 ? '' : 's'} overdue
+                  </button>
+                </>
+              )}
+            </span>
+          )
+        }
         actions={
-          <button type="button" className="btn btn-primary" onClick={openCreate}>
+          <button type="button" className="btn btn-primary" onClick={() => openCreate()}>
             <Plus size={16} />
             <span>New Lead</span>
           </button>
@@ -859,26 +971,26 @@ export function SalesLeadsPage() {
         </div>
       )}
 
-      {viewMode === 'TABLE' && (
-        <TabPills
-          ariaLabel="Lead Stages"
-          active={stageFilter}
-          onChange={setStageFilter}
-          items={[
-            { key: 'ALL', label: 'All Leads', count: leads.length },
-            ...STAGES.map((st) => ({
-              key: st,
-              label: st,
-              count: leads.filter((l) => l.stage === st).length,
-            })),
-          ]}
-        />
-      )}
-
       <FilterBar
+        tabs={viewMode === 'TABLE' ? (
+          <TabPills
+            ariaLabel="Lead Stages"
+            active={stageFilter}
+            onChange={setStageFilter}
+            items={[
+              { key: 'ALL', label: 'All Leads', count: leads.length },
+              ...STAGES.map((st) => ({
+                key: st,
+                label: st,
+                count: leads.filter((l) => l.stage === st).length,
+              })),
+            ]}
+          />
+        ) : undefined}
         search={search}
         onSearchChange={setSearch}
-        searchPlaceholder="Search lead code, title, company, product..."
+        searchPlaceholder="Search name, company, phone, product..."
+        activeFilters={[typeFilter !== 'ALL', sourceFilter !== 'ALL', ownerFilter !== 'ALL', quickFilter !== 'ALL'].filter(Boolean).length}
         filters={
           <>
             <SelectDropdown
@@ -906,12 +1018,44 @@ export function SalesLeadsPage() {
                 ...SOURCES.map((s) => ({ value: s, label: s })),
               ]}
             />
+            {isOwner && (
+              <SelectDropdown
+                ariaLabel="Filter by owner"
+                icon={UserRound}
+                value={ownerFilter}
+                defaultValue="ALL"
+                minWidth={150}
+                onChange={setOwnerFilter}
+                options={[
+                  { value: 'ALL', label: 'All Owners' },
+                  ...ownerOptions.map((u) => ({ value: String(u.id), label: u.full_name })),
+                ]}
+              />
+            )}
+            <div className="lead-quick-filters" role="group" aria-label="Quick filters">
+              <button
+                type="button"
+                className={`lead-quick-chip lead-quick-overdue${quickFilter === 'OVERDUE' ? ' active' : ''}`}
+                aria-pressed={quickFilter === 'OVERDUE'}
+                onClick={() => setQuickFilter((q) => (q === 'OVERDUE' ? 'ALL' : 'OVERDUE'))}
+              >
+                Overdue · {overdueCount}
+              </button>
+              <button
+                type="button"
+                className={`lead-quick-chip lead-quick-hot${quickFilter === 'HOT' ? ' active' : ''}`}
+                aria-pressed={quickFilter === 'HOT'}
+                onClick={() => setQuickFilter((q) => (q === 'HOT' ? 'ALL' : 'HOT'))}
+              >
+                High &amp; Urgent · {hotCount}
+              </button>
+            </div>
           </>
         }
         rightSlot={
           <>
             <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
-              {filtered.length} leads · {formatINR(filtered.reduce((a, b) => a + Number(b.estimated_value_inr || 0), 0))}
+              {filtered.length} leads · {formatINRShort(filtered.reduce((a, b) => a + Number(b.estimated_value_inr || 0), 0))}
             </span>
             <ViewToggle
               value={viewMode}
@@ -928,64 +1072,82 @@ export function SalesLeadsPage() {
       {loading ? (
         <LoadingState label="Loading leads pipeline..." />
       ) : viewMode === 'BOARD' ? (
-        <div className="kanban-grid">
+        <div className="kanban-grid lead-board">
           {STAGES.map((stage) => {
             const colLeads = filtered.filter((l) => l.stage === stage);
             const colTotal = colLeads.reduce((acc, r) => acc + Number(r.estimated_value_inr || 0), 0);
+            const tone = STAGE_TONE[stage];
+            // Won and Lost are results, not work: they fold into slim columns until opened.
+            if (CLOSED_STAGES.includes(stage) && !openClosedColumns.includes(stage)) {
+              return (
+                <button
+                  key={stage}
+                  type="button"
+                  className={`lead-col-folded stage-${tone}`}
+                  onClick={() => toggleClosedColumn(stage)}
+                  aria-label={`Show ${stage} leads (${colLeads.length})`}
+                >
+                  <span className="lead-col-folded-name">{stage}</span>
+                  <span className="lead-col-folded-count num">{colLeads.length}</span>
+                  <span className="lead-col-folded-total num">{formatINRShort(colTotal)}</span>
+                  <span className="lead-col-folded-open">Open <ChevronRight size={12} aria-hidden="true" /></span>
+                </button>
+              );
+            }
             return (
-              <div key={stage} className="kanban-col">
-                <div className="kanban-col-header">
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 13, color: '#0f172a' }}>
-                      {stage} <span className="muted">({colLeads.length})</span>
-                    </div>
-                    <div className="num" style={{ fontSize: 11, color: '#475569', fontWeight: 600 }}>
-                      {formatINR(colTotal)}
-                    </div>
-                  </div>
-                  <StatusBadge status={stage} />
+              <div key={stage} className={`kanban-col lead-col stage-${tone}`}>
+                <div className="kanban-col-header lead-col-header">
+                  <span className="lead-col-name">
+                    {stage} <span className="lead-col-count">{colLeads.length}</span>
+                  </span>
+                  <span className="lead-col-total num">{formatINRShort(colTotal)}</span>
+                  {CLOSED_STAGES.includes(stage) && (
+                    <button type="button" className="lead-col-fold" onClick={() => toggleClosedColumn(stage)} aria-label={`Fold ${stage} column`}>
+                      <X size={13} />
+                    </button>
+                  )}
                 </div>
 
                 <div className="kanban-col-body">
                   {colLeads.length === 0 ? (
-                    <div style={{ padding: 16, textAlign: 'center', fontSize: 12, color: '#94a3b8' }}>
-                      No leads in {stage}
-                    </div>
+                    <div className="lead-col-empty">No leads</div>
                   ) : (
                     colLeads.map((ld) => (
-                      <div key={ld.id} className="kanban-card" onClick={() => setSelectedLead(ld)}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                          <span style={{ fontSize: 11, fontWeight: 700, color: '#1d4ed8' }}>{ld.lead_code}</span>
-                          <StatusBadge status={ld.priority} />
+                      <div
+                        key={ld.id}
+                        className="kanban-card lead-card"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedLead(ld)}
+                        onKeyDown={(e) => {
+                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                            e.preventDefault();
+                            setSelectedLead(ld);
+                          }
+                        }}
+                      >
+                        <div className="lead-card-top">
+                          <PriorityTag priority={ld.priority} />
+                          <span className="lead-card-menu-wrap" onClick={(e) => e.stopPropagation()}>{renderMenuTrigger(ld, 'lead-card-menu')}</span>
                         </div>
-                        <div style={{ fontWeight: 600, fontSize: 13, color: '#0f172a', marginTop: 4 }}>{ld.title}</div>
-                        <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>
-                          {ld.company_display_name || 'Prospect'}
+                        <div className="lead-card-title">{ld.title}</div>
+                        <div className="lead-card-company">{ld.company_display_name || 'Prospect'}</div>
+                        <div className="lead-card-meta">
+                          {[ld.contact_display_name, ld.company_type, ld.source].filter(Boolean).join(' · ')}
                         </div>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-                          <StatusBadge status={ld.company_type} />
-                          <span className="badge badge-slate">{ld.source}</span>
-                        </div>
-                        {ld.indiamart && !ld.indiamart.contacted && ld.stage === 'New' && (
-                          <div style={{ marginTop: 6 }}>
-                            <LeadSourceLine ld={ld} />
+                        {renderPhoneLine(ld)}
+                        <div className="lead-card-code">{ld.lead_code}</div>
+                        {ld.indiamart && !ld.indiamart.contacted && ld.stage === 'New' && <LeadSourceLine ld={ld} />}
+                        <DealCardLine lead={ld} />
+                        {isOpenLead(ld) && (
+                          <div className="lead-card-next">
+                            Next <FollowupChip date={ld.next_followup_date} />
                           </div>
                         )}
-                        <div
-                          style={{
-                            marginTop: 8,
-                            paddingTop: 8,
-                            borderTop: '1px solid #f1f5f9',
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            fontSize: 12,
-                          }}
-                        >
-                          <strong className="num">{formatINR(ld.estimated_value_inr)}</strong>
-                          <span className="muted" style={{ fontSize: 11 }}>
-                            {ld.next_followup_date || 'No followup'}
-                          </span>
+                        <div className="lead-card-foot">
+                          <strong className="num" title={formatINR(ld.estimated_value_inr)}>{formatINRShort(ld.estimated_value_inr)}</strong>
+                          {isOwner && <OwnerInitials name={ld.assigned_to_name} />}
+                          {renderCallButton(ld)}
                         </div>
                       </div>
                     ))
@@ -995,21 +1157,60 @@ export function SalesLeadsPage() {
             );
           })}
         </div>
+      ) : isNarrow ? (
+        <div className="lead-mobile-list">
+          {filtered.length === 0 ? (
+            <div className="lead-col-empty">No leads match your filter.</div>
+          ) : (
+            filtered.map((ld) => (
+              <div
+                key={ld.id}
+                className="lead-mobile-card"
+                role="button"
+                tabIndex={0}
+                onClick={() => setSelectedLead(ld)}
+                onKeyDown={(e) => {
+                  if (e.target === e.currentTarget && e.key === 'Enter') setSelectedLead(ld);
+                }}
+              >
+                <div className="lead-mobile-head">
+                  <span className="lead-card-title">{ld.title}</span>
+                  <strong className="num">{formatINR(ld.estimated_value_inr)}</strong>
+                </div>
+                <div className="lead-card-meta">
+                  {[ld.company_display_name || 'Prospect', ld.contact_display_name].filter(Boolean).join(' · ')}
+                </div>
+                {renderPhoneLine(ld)}
+                <div className="lead-mobile-foot">
+                  <span className={`lead-stage-chip stage-${STAGE_TONE[ld.stage]}`}>
+                    <PriorityTag priority={ld.priority} compact /> {ld.stage}
+                  </span>
+                  {isOpenLead(ld) && <FollowupChip date={ld.next_followup_date} />}
+                  <span className="lead-mobile-actions" onClick={(e) => e.stopPropagation()}>
+                    {renderCallButton(ld)}
+                    {renderMenuTrigger(ld, 'lead-card-menu')}
+                  </span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
       ) : (
         <div className="lead-table">
           <DataTable<LeadItem>
             rows={filtered}
             rowKey={(ld) => ld.id}
             pagination={{
-              pageSize: 10,
+              pageSize: 25,
+              pageSizeOptions: [25, 50, 100],
               itemLabel: 'leads',
-              resetKey: `${stageFilter}|${typeFilter}|${sourceFilter}|${search.trim()}`,
+              resetKey: `${stageFilter}|${typeFilter}|${sourceFilter}|${ownerFilter}|${quickFilter}|${search.trim()}`,
             }}
             onRowClick={(ld) => setSelectedLead(ld)}
             emptyTitle="No leads match your filter"
             emptyDescription="Create a new lead or adjust your filters."
             emptyAction={
-              <button type="button" className="btn btn-primary" onClick={openCreate}>
+              <button type="button" className="btn btn-primary" onClick={() => openCreate()}>
                 <Plus size={15} />
                 <span>New Lead</span>
               </button>
@@ -1018,19 +1219,22 @@ export function SalesLeadsPage() {
               {
                 key: 'lead',
                 header: 'Lead',
-                width: '30%',
+                width: isOwner ? '22%' : '24%',
                 render: (ld) => (
                   <div className="lead-identification">
-                    <div className="lead-code num">{ld.lead_code}</div>
                     <div className="lead-title" title={ld.title}>{ld.title}</div>
-                    <LeadSourceLine ld={ld} />
+                    <div className="lead-code num">
+                      {ld.lead_code}
+                      {!(ld.indiamart && !ld.indiamart.contacted) && ` · ${ld.source}`}
+                    </div>
+                    {ld.indiamart && !ld.indiamart.contacted && <LeadSourceLine ld={ld} />}
                   </div>
                 ),
               },
               {
                 key: 'company',
-                header: 'Company & Segment',
-                width: '19%',
+                header: 'Company',
+                width: '15%',
                 render: (ld) => (
                   <div>
                     {ld.company_display_name ? (
@@ -1038,23 +1242,19 @@ export function SalesLeadsPage() {
                     ) : (
                       <div className="lead-empty">No company</div>
                     )}
-                    {ld.company_type && (
-                      <div className="lead-company-segment">
-                        <span className={`lead-segment lead-segment-${ld.company_type.toLowerCase()}`}>{ld.company_type}</span>
-                      </div>
-                    )}
+                    {ld.company_type && <div className="lead-contact-meta">{ld.company_type}</div>}
                   </div>
                 ),
               },
               {
                 key: 'contact',
                 header: 'Contact',
-                width: '15%',
+                width: '14%',
                 render: (ld) =>
                   ld.contact_display_name ? (
                     <div>
                       <div className="lead-contact-name" title={ld.contact_display_name}>{ld.contact_display_name}</div>
-                      {ld.contact_phone && <div className="lead-contact-meta num">{ld.contact_phone}</div>}
+                      <PhoneLink phone={ld.contact_phone} />
                     </div>
                   ) : (
                     <div className="lead-empty">No contact</div>
@@ -1062,8 +1262,8 @@ export function SalesLeadsPage() {
               },
               {
                 key: 'product',
-                header: 'Product & Qty',
-                width: '18%',
+                header: 'Products',
+                width: '14%',
                 render: (ld) => {
                   const lines = ld.product_lines?.length
                     ? ld.product_lines
@@ -1075,7 +1275,10 @@ export function SalesLeadsPage() {
                   const allNames = lines.map((line) => `${line.product_name} × ${formatQty(line.quantity)}`).join('\n');
                   return (
                     <div className="lead-product-lines" title={allNames}>
-                      <div className="lead-product-name">{first.product_name || 'Unnamed product'}</div>
+                      <div className="lead-product-name">
+                        {first.product_name || 'Unnamed product'}
+                        {!first.product && first.product_name && <span className="lead-custom-tag">Custom</span>}
+                      </div>
                       <div className="lead-product-quantity num">
                         Qty {formatQty(first.quantity)}
                         {rest.length > 0 && <span className="lead-product-more"> · +{rest.length} more</span>}
@@ -1086,44 +1289,42 @@ export function SalesLeadsPage() {
               },
               {
                 key: 'value',
-                header: 'Est. Value',
-                align: 'right',
-                width: 120,
+                header: 'Value',
+                align: 'right' as const,
+                width: 112,
                 render: (ld) => <span className="lead-estimated-value num">{formatINR(ld.estimated_value_inr)}</span>,
               },
               {
                 key: 'stage',
-                header: 'Stage & Priority',
-                width: 150,
+                header: 'Stage',
+                width: 132,
                 render: (ld) => (
-                  <div className="lead-stage-priority">
-                    <span className="lead-stage"><StatusBadge status={ld.stage} /></span>
-                    <span className={`lead-priority-pill lead-priority-${(ld.priority || 'Medium').toLowerCase()}`}>
-                      <span className="lead-priority-dot" aria-hidden="true" />
-                      {ld.priority}
-                    </span>
-                  </div>
+                  <span className={`lead-stage-chip stage-${STAGE_TONE[ld.stage]}`}>
+                    <PriorityTag priority={ld.priority} compact /> {ld.stage}
+                  </span>
                 ),
               },
               {
+                key: 'followup',
+                header: 'Next follow-up',
+                width: 118,
+                render: (ld) => (isOpenLead(ld) ? <FollowupChip date={ld.next_followup_date} /> : <span className="lead-empty">Closed</span>),
+              },
+              ...(isOwner
+                ? [{
+                    key: 'owner',
+                    header: 'Owner',
+                    width: 64,
+                    render: (ld: LeadItem) => <OwnerInitials name={ld.assigned_to_name} />,
+                  }]
+                : []),
+              {
                 key: 'actions',
                 header: '',
-                width: 56,
+                width: 52,
                 render: (ld) => (
                   <div className="lead-row-actions" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      className="lead-action-trigger"
-                      title="Lead actions"
-                      aria-label={`Actions for ${ld.lead_code}`}
-                      aria-haspopup="menu"
-                      aria-expanded={actionMenu?.lead.id === ld.id}
-                      aria-controls={actionMenu?.lead.id === ld.id ? `lead-actions-${ld.id}` : undefined}
-                      data-lead-action-surface
-                      onClick={(event) => toggleLeadActionMenu(event, ld)}
-                    >
-                      <MoreVertical size={16} />
-                    </button>
+                    {renderMenuTrigger(ld)}
                   </div>
                 ),
               },
@@ -1141,140 +1342,49 @@ export function SalesLeadsPage() {
           data-lead-action-surface
           style={{ top: actionMenu.top, left: actionMenu.left }}
         >
-          <button
-            type="button"
-            className="lead-action-item"
-            role="menuitem"
-            onClick={() => {
-              const lead = actionMenu.lead;
-              setActionMenu(null);
-              openEdit(lead);
-            }}
-          >
-            <span>Edit Lead</span>
-            <Edit2 size={16} />
-          </button>
-          <button
-            type="button"
-            className="lead-action-item"
-            role="menuitem"
-            onClick={() => {
-              const lead = actionMenu.lead;
-              setActionMenu(null);
-              setStageModalLead(lead);
-              setStageNext(lead.stage);
-            }}
-          >
-            <span>Move To</span>
-            <Target size={16} />
-          </button>
-          <button
-            type="button"
-            className="lead-action-item"
-            role="menuitem"
-            onClick={() => void openCreateQuotation(actionMenu.lead)}
-          >
-            <span>Create Quotation</span>
-            <FileText size={16} />
-          </button>
-          <button
-            type="button"
-            className="lead-action-item"
-            role="menuitem"
-            onClick={() => {
-              const lead = actionMenu.lead;
-              setActionMenu(null);
-              setFollowupLead(lead);
-              setFuSubject(`Follow up: ${lead.title}`);
-              setFuDate(lead.next_followup_date || new Date().toISOString().slice(0, 10));
-            }}
-          >
-            <span>Add Follow-up</span>
-            <CalendarClock size={16} />
-          </button>
-          <a
-            className="lead-action-item"
-            role="menuitem"
-            href={actionWhatsappHref || undefined}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-disabled={!actionWhatsappHref}
-            onClick={(event) => {
-              if (!actionWhatsappHref) {
-                event.preventDefault();
-                return;
-              }
-              setActionMenu(null);
-            }}
-          >
-            <span>Send Whatsapp</span>
-            <WhatsAppIcon />
-          </a>
-          <a
-            className="lead-action-item"
-            role="menuitem"
-            href={actionEmailHref || undefined}
-            aria-disabled={!actionEmailHref}
-            onClick={(event) => {
-              if (!actionEmailHref) {
-                event.preventDefault();
-                return;
-              }
-              setActionMenu(null);
-            }}
-          >
-            <span>Send Email</span>
-            <Mail size={16} />
-          </a>
-          <button
-            type="button"
-            className="lead-action-item"
-            role="menuitem"
-            onClick={() => {
-              const lead = actionMenu.lead;
-              setActionMenu(null);
-              setNoteLead(lead);
-              setNoteText('');
-            }}
-          >
-            <span>Add Notes</span>
-            <MessageSquare size={16} />
-          </button>
-          <button
-            type="button"
-            className="lead-action-item"
-            role="menuitem"
-            onClick={() => {
-              const lead = actionMenu.lead;
-              setActionMenu(null);
-              setTagLead(lead);
-              setTagText((lead.tags || []).join(', '));
-            }}
-          >
-            <span>Add Tags</span>
-            <Tag size={16} />
-          </button>
-          <button
-            type="button"
-            className="lead-action-item"
-            role="menuitem"
-            onClick={() => openClone(actionMenu.lead)}
-          >
-            <span>Clone Lead</span>
-            <Copy size={16} />
-          </button>
-          <button
-            type="button"
-            className="lead-action-item lead-action-item-danger"
-            role="menuitem"
-            onClick={() => {
-              setDeleteLead(actionMenu.lead);
-              setActionMenu(null);
-            }}
-          >
-            <span>Delete</span>
-            <Trash2 size={16} />
-          </button>
+          {leadMenuItems(actionMenu.lead, canDial).map((item) => {
+            const className = `lead-action-item${item.danger ? ' lead-action-item-danger' : ''}${item.groupStart ? ' lead-action-group-start' : ''}`;
+            const content = (
+              <>
+                {item.icon}
+                <span className="lead-action-label">{item.label}</span>
+                {item.disabledHint && <span className="lead-action-hint">{item.disabledHint}</span>}
+              </>
+            );
+            if (item.href !== undefined) {
+              return (
+                <a
+                  key={item.key}
+                  className={className}
+                  role="menuitem"
+                  href={item.href || undefined}
+                  target={item.external ? '_blank' : undefined}
+                  rel={item.external ? 'noopener noreferrer' : undefined}
+                  aria-disabled={!item.href}
+                  onClick={(event) => {
+                    if (!item.href) {
+                      event.preventDefault();
+                      return;
+                    }
+                    setActionMenu(null);
+                  }}
+                >
+                  {content}
+                </a>
+              );
+            }
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className={className}
+                role="menuitem"
+                onClick={() => runMenuAction(item.key, actionMenu.lead)}
+              >
+                {content}
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -1282,47 +1392,37 @@ export function SalesLeadsPage() {
       <DetailDrawer
         open={Boolean(selectedLead)}
         onClose={() => setSelectedLead(null)}
-        title={selectedLead ? `${selectedLead.lead_code} — ${selectedLead.title}` : ''}
-        subtitle={selectedLead ? `${selectedLead.company_display_name || 'Prospect'} · Source: ${selectedLead.source}` : ''}
+        title={selectedLead ? selectedLead.title : ''}
+        subtitle={selectedLead ? [selectedLead.lead_code, selectedLead.company_display_name || 'Prospect', selectedLead.source].join(' · ') : ''}
         badge={
           selectedLead ? (
             <>
-              <StatusBadge status={selectedLead.stage} />
-              <StatusBadge status={selectedLead.priority} />
+              <span className={`lead-stage-chip stage-${STAGE_TONE[selectedLead.stage]}`}>{selectedLead.stage}</span>
+              <PriorityTag priority={selectedLead.priority} />
             </>
           ) : null
         }
         footer={
           selectedLead ? (
-            <>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => openEdit(selectedLead)}>
-                <Edit2 size={14} />
-                <span>Edit Lead</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  setFollowupLead(selectedLead);
-                  setFuSubject(`Follow up: ${selectedLead.title}`);
-                  setFuDate(selectedLead.next_followup_date || new Date().toISOString().slice(0, 10));
-                }}
-              >
+            <div className="lead-drawer-footer">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => openFollowup(selectedLead)}>
                 <CalendarClock size={14} />
-                <span>Schedule Followup</span>
+                <span>Follow-up</span>
               </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => {
-                  setStageModalLead(selectedLead);
-                  setStageNext(selectedLead.stage);
-                }}
-              >
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setNoteLead(selectedLead); setNoteText(''); }}>
+                <MessageSquare size={14} />
+                <span>Add note</span>
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => void openCreateQuotation(selectedLead)}>
+                <FileText size={14} />
+                <span>Quotation</span>
+              </button>
+              <button type="button" className="btn btn-primary btn-sm lead-drawer-primary" onClick={() => openStage(selectedLead)}>
                 <Target size={14} />
-                <span>Change Stage</span>
+                <span>Change stage</span>
               </button>
-            </>
+              {renderMenuTrigger(selectedLead, 'btn btn-secondary btn-sm lead-drawer-more')}
+            </div>
           ) : null
         }
       >
@@ -1334,6 +1434,46 @@ export function SalesLeadsPage() {
                 onRetry={() => setDrawerReloadKey((key) => key + 1)}
               />
             )}
+
+            <div className="lead-contact-actions">
+              {telHref(selectedLead.contact_phone) && !canDial ? (
+                <button
+                  type="button"
+                  className="lead-contact-btn lead-contact-call"
+                  title={`Copy ${selectedLead.contact_phone}`}
+                  onClick={() => void copyPhone(selectedLead.contact_phone)}
+                >
+                  <Copy size={15} /> Copy number
+                </button>
+              ) : telHref(selectedLead.contact_phone) ? (
+                <a className="lead-contact-btn lead-contact-call" href={telHref(selectedLead.contact_phone)!}>
+                  <PhoneCall size={15} /> Call
+                </a>
+              ) : (
+                <span className="lead-contact-btn is-disabled" title="No phone number on this lead">
+                  <PhoneCall size={15} /> No phone
+                </span>
+              )}
+              {whatsappHref(selectedLead.contact_phone) ? (
+                <a className="lead-contact-btn lead-contact-wa" href={whatsappHref(selectedLead.contact_phone)!} target="_blank" rel="noopener noreferrer">
+                  <WhatsAppGlyph size={15} /> WhatsApp
+                </a>
+              ) : (
+                <span className="lead-contact-btn is-disabled" title="No phone number on this lead">
+                  <WhatsAppGlyph size={15} /> WhatsApp
+                </span>
+              )}
+              {selectedLead.contact_email ? (
+                <a className="lead-contact-btn" href={`mailto:${selectedLead.contact_email}`}>
+                  <Mail size={15} /> Email
+                </a>
+              ) : (
+                <span className="lead-contact-btn is-disabled" title="No email on this lead">
+                  <Mail size={15} /> No email
+                </span>
+              )}
+            </div>
+
             {selectedLead.indiamart && (
               <IndiaMartEnquiryPanel
                 lead={selectedLead}
@@ -1341,122 +1481,122 @@ export function SalesLeadsPage() {
                 onCalled={() => markCalled(selectedLead)}
               />
             )}
-            <div className="form-grid">
-              <div className="card" style={{ padding: 12 }}>
-                <div className="muted" style={{ fontSize: 11, fontWeight: 600 }}>ESTIMATED VALUE</div>
-                <div className="num" style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}>
-                  {formatINR(selectedLead.estimated_value_inr)}
-                </div>
-                <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                  {selectedLead.product_lines?.length > 1
-                    ? `${selectedLead.product_lines.length} product lines`
-                    : selectedLead.product_lines?.length === 1
-                      ? `Qty: ${formatQty(selectedLead.product_lines[0].quantity)}`
-                      : selectedLead.product
-                        ? `Qty: ${formatQty(selectedLead.quantity)}`
-                        : 'No product quantity'}
-                </div>
-              </div>
 
-              <div className="card" style={{ padding: 12 }}>
-                <div className="muted" style={{ fontSize: 11, fontWeight: 600 }}>SEGMENT &amp; FOLLOWUP</div>
-                <div style={{ marginTop: 5 }}>
-                  <StatusBadge status={selectedLead.company_type} />
-                </div>
-                <div style={{ fontSize: 12, color: '#475569', marginTop: 8 }}>
-                  <div className="muted" style={{ fontSize: 10, fontWeight: 650, marginBottom: 3 }}>
-                    NEXT FOLLOW-UP · {selectedLead.pending_followups_count} OPEN
+            {isOpenLead(selectedLead) && (() => {
+              const overdue = isFollowupOverdue(selectedLead);
+              return (
+                <div className={`lead-next-step${overdue ? ' is-overdue' : ''}`}>
+                  <div className="lead-next-step-head">
+                    <span className="lead-section-label">
+                      Next step
+                      {selectedLead.pending_followups_count > 0 && ` · ${selectedLead.pending_followups_count} open`}
+                    </span>
+                    <FollowupChip date={nextDrawerFollowup?.due_date || selectedLead.next_followup_date} />
                   </div>
                   {drawerDataLoading ? (
-                    <span>Loading follow-up details...</span>
+                    <div className="muted">Loading follow-up details...</div>
                   ) : nextDrawerFollowup ? (
                     <>
-                      <div>
-                        <strong>{nextDrawerFollowup.followup_type}</strong>
-                        {' · '}
-                        {nextDrawerFollowup.due_date}
-                        {nextDrawerFollowup.due_time ? ` · ${nextDrawerFollowup.due_time}` : ''}
+                      <div className="lead-next-step-what">
+                        {nextDrawerFollowup.followup_type} · {formatDateTime(nextDrawerFollowup.due_date, nextDrawerFollowup.due_time)}
                       </div>
-                      <div style={{ marginTop: 2 }}>{nextDrawerFollowup.subject}</div>
-                      <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
-                        Assigned to {nextDrawerFollowup.assigned_to_name || 'Unassigned'}
-                      </div>
+                      <div className="lead-next-step-sub">{nextDrawerFollowup.subject}</div>
+                      <div className="lead-next-step-sub muted">Assigned to {nextDrawerFollowup.assigned_to_name || 'Unassigned'}</div>
                     </>
                   ) : (
-                    <div>
+                    <div className="lead-next-step-sub">
                       {selectedLead.next_followup_date
-                        ? `Date on lead: ${selectedLead.next_followup_date} · No follow-up details recorded`
-                        : 'Not scheduled'}
+                        ? `Follow-up date on the lead: ${formatDate(selectedLead.next_followup_date)}. No follow-up details recorded.`
+                        : 'No follow-up scheduled.'}{' '}
+                      <button type="button" className="lead-link-btn" onClick={() => openFollowup(selectedLead)}>Schedule one</button>
+                    </div>
+                  )}
+                  {selectedLead.call_attempts && (
+                    <div className="lead-next-step-calls">
+                      <CallAttempts count={selectedLead.call_attempts.count} limit={selectedLead.call_attempts.limit} />
+                      <CallRuleNote compact />
                     </div>
                   )}
                 </div>
-                <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>
-                  Expected close: <strong>{selectedLead.expected_close_date || 'Not set'}</strong>
+              );
+            })()}
+
+            <div className="lead-value-card">
+              <div>
+                <div className="lead-section-label">Estimated value</div>
+                <div className="lead-value-amount num">{formatINR(selectedLead.estimated_value_inr)}</div>
+                <div className="muted" style={{ fontSize: 12 }}>
+                  {selectedLead.product_lines?.length > 1
+                    ? `${selectedLead.product_lines.length} product lines`
+                    : selectedLead.product_lines?.length === 1
+                      ? `${formatQty(selectedLead.product_lines[0].quantity)} × ${selectedLead.product_lines[0].product_name}`
+                      : selectedLead.product
+                        ? `${formatQty(selectedLead.quantity)} × ${selectedLead.product_name}`
+                        : 'Custom / general enquiry'}
                 </div>
-                {selectedLead.actual_close_date && (
-                  <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>
-                    Actual close: <strong>{selectedLead.actual_close_date}</strong>
-                  </div>
-                )}
+              </div>
+              <div className="lead-value-dates">
+                <div className="lead-section-label">{selectedLead.actual_close_date ? 'Closed' : 'Expected close'}</div>
+                <div className="lead-value-date">
+                  {formatDate(selectedLead.actual_close_date || selectedLead.expected_close_date) || 'Not set'}
+                </div>
               </div>
             </div>
 
-            <div className="card" style={{ padding: 14 }}>
-              <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>Client &amp; Product Details</div>
-              <div style={{ display: 'grid', gap: 6, fontSize: 13 }}>
-                <div><span className="muted">Company:</span> <strong>{selectedLead.company_display_name || '-'}</strong></div>
-                <div><span className="muted">Contact:</span> <strong>{selectedLead.contact_display_name || '-'}</strong></div>
-                <div><span className="muted">Additional Contacts:</span> {selectedLead.additional_contact_names?.join(', ') || '-'}</div>
-                <div><span className="muted">Phone:</span> {selectedLead.contact_phone || '-'}</div>
-                <div><span className="muted">Email:</span> {selectedLead.contact_email || '-'}</div>
-                <div><span className="muted">Assigned To:</span> {selectedLead.assigned_to_name || '-'}</div>
-                <div><span className="muted">Pipeline:</span> {selectedLead.pipeline || 'Online Leads'}</div>
-                <div><span className="muted">Tags:</span> {selectedLead.tags?.length ? selectedLead.tags.join(', ') : '-'}</div>
-                <div><span className="muted">Products:</span> {
-                  selectedLead.product_lines?.length
-                    ? selectedLead.product_lines.map((line) => `${line.product_code} ${line.product_name} × ${formatQty(line.quantity)}`).join(', ')
+            <DealSummaryCard lead={selectedLead} onUpdated={() => { loadAll(); setDrawerReloadKey((key) => key + 1); }} />
+
+            <div className="lead-details-card">
+              {([
+                ['Company', selectedLead.company_display_name],
+                ['Segment', selectedLead.company_type],
+                ['Contact', selectedLead.contact_display_name],
+                ['Phone', selectedLead.contact_phone ? <PhoneLink key="p" phone={selectedLead.contact_phone} /> : ''],
+                ['Email', selectedLead.contact_email],
+                ['Other contacts', selectedLead.additional_contact_names?.join(', ')],
+                ['Owner', selectedLead.assigned_to_name],
+                ['Pipeline', selectedLead.pipeline || 'Online Leads'],
+                ['Tags', selectedLead.tags?.length ? selectedLead.tags.join(', ') : ''],
+              ] as Array<[string, React.ReactNode]>)
+                .filter(([, value]) => Boolean(value))
+                .map(([label, value]) => (
+                  <div key={label} className="lead-detail">
+                    <div className="lead-detail-label">{label}</div>
+                    <div className="lead-detail-value">{value}</div>
+                  </div>
+                ))}
+              <div className="lead-detail lead-detail-wide">
+                <div className="lead-detail-label">Products</div>
+                <div className="lead-detail-value">
+                  {selectedLead.product_lines?.length
+                    ? selectedLead.product_lines.map((line) => (line.product
+                      ? `${line.product_code} ${line.product_name} × ${formatQty(line.quantity)}`
+                      : `${line.product_name} (custom) × ${formatQty(line.quantity)}`)).join(', ')
                     : selectedLead.product_code
                       ? `${selectedLead.product_code} — ${selectedLead.product_name} × ${formatQty(selectedLead.quantity)}`
-                      : 'Custom / General'
-                }</div>
+                      : 'Custom / General'}
+                </div>
               </div>
             </div>
 
-            <div className="card" style={{ padding: 14 }}>
-              <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>Notes &amp; Requirement Summary</div>
-              <div style={{ fontSize: 13, color: '#334155', whiteSpace: 'pre-wrap' }}>
-                {selectedLead.notes || 'No notes recorded yet.'}
-              </div>
+            <div className="lead-notes-card">
+              <div className="lead-section-label">Requirement &amp; notes</div>
+              <div className="lead-notes-text">{selectedLead.notes || 'No notes recorded yet.'}</div>
               {selectedLead.document && (
-                <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #e2e8f0', fontSize: 12 }}>
-                  <div className="muted" style={{ marginBottom: 4 }}>Supporting document</div>
-                  <a
-                    href={selectedLead.document}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ color: '#1d4ed8', textDecoration: 'underline', textUnderlineOffset: 3 }}
-                  >
+                <div className="lead-notes-doc">
+                  <span className="muted">Supporting document: </span>
+                  <a href={selectedLead.document} target="_blank" rel="noopener noreferrer">
                     {selectedLead.document.split('/').pop() || 'Open attached document'}
                   </a>
                 </div>
               )}
               {selectedLead.lost_reason && (
-                <div style={{ marginTop: 8, padding: 8, borderRadius: 6, backgroundColor: '#fef2f2', color: '#b91c1c', fontSize: 12 }}>
-                  Lost Reason: {selectedLead.lost_reason}
-                </div>
+                <div className="lead-lost-reason">Lost reason: {selectedLead.lost_reason}</div>
               )}
             </div>
-            <div className="card" style={{ padding: 14 }}>
-              <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 10 }}>Recent Activity</div>
-              {drawerDataLoading ? (
-                <div className="muted" style={{ fontSize: 12 }}>Loading activity...</div>
-              ) : (
-                <ActivityTimeline
-                  logs={drawerActivity.slice(0, 8)}
-                  emptyTitle="No activity yet"
-                  emptyDescription="Lead updates and follow-up outcomes will appear here."
-                />
-              )}
+
+            <div className="lead-notes-card">
+              <div className="lead-section-label" style={{ marginBottom: 8 }}>Timeline</div>
+              <LeadTimeline key={selectedLead.id} logs={drawerActivity} loading={drawerDataLoading} />
             </div>
           </>
         )}
@@ -1466,367 +1606,439 @@ export function SalesLeadsPage() {
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editingLead ? `Edit ${editingLead.lead_code}` : cloneSource ? `Clone Lead: ${cloneSource.lead_code}` : 'Create New Lead'}
+        title={editingLead ? `Edit ${editingLead.lead_code}` : cloneSource ? `Clone Lead: ${cloneSource.lead_code}` : 'New lead'}
       >
-        <form onSubmit={handleSaveLead} style={{ display: 'grid', gap: 14 }}>
-          <div className="field">
-            <label>Lead Title / Requirement *</label>
-            <input
-              className="input"
-              required
-              placeholder="e.g. 25 Wire-Mesh Trolleys for Chakan Hub"
-              value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-            />
-          </div>
+        <form onSubmit={handleSaveLead} noValidate className="lead-form">
+          {/* 1 · Customer */}
+          <section className="lead-form-section">
+            <h3 className="lead-form-heading"><span>1</span> Customer</h3>
+            <div className="form-grid">
+              <div className="field">
+                <label>Company <span className="field-optional">(pick, or leave empty for a new prospect)</span></label>
+                <SelectDropdown
+                  searchable
+                  onSearch={handleCompanySearch}
+                  searchLoading={companySearchLoading}
+                  value={form.company}
+                  onChange={(value) => {
+                    const comp = companies.find((c) => String(c.id) === value);
+                    updateForm({
+                      company: value,
+                      company_name: comp ? comp.name : form.company_name,
+                      company_type: comp ? comp.company_type : form.company_type,
+                      contact: '',
+                      additional_contacts: [],
+                    });
+                  }}
+                  options={[
+                    ...(form.company && !companies.some((c) => String(c.id) === form.company)
+                      ? [{ value: form.company, label: form.company_name || `Company #${form.company}`, badge: form.company_type }]
+                      : []),
+                    ...companies.map((c) => ({
+                      value: String(c.id),
+                      label: c.name,
+                      badge: c.company_type,
+                      subtext: [c.code, c.city].filter(Boolean).join(' · ') || undefined,
+                    })),
+                  ]}
+                  placeholder="-- New / unlisted prospect --"
+                  ariaLabel="Existing company"
+                  footerAction={{
+                    label: 'Add New Company',
+                    onClick: (searchText) => {
+                      setNewCompanyForm((prev) => ({
+                        ...prev,
+                        name: searchText || (!form.company ? form.company_name : ''),
+                        company_type: form.company_type || 'Industrial',
+                      }));
+                      setNewCompanyModalOpen(true);
+                    },
+                  }}
+                />
+              </div>
 
-          <div className="form-grid">
-            <div className="field">
-              <label>Pipeline *</label>
-              <SelectDropdown value={form.pipeline} onChange={(value) => setForm({ ...form, pipeline: value })}
-                options={PIPELINES.map((pipeline) => ({ value: pipeline, label: pipeline }))} ariaLabel="Pipeline" />
+              {!form.company && (
+                <div className="field">
+                  <label htmlFor="lead-company-name">Prospect name</label>
+                  <input
+                    id="lead-company-name"
+                    className="input"
+                    placeholder="Company or domestic client name"
+                    value={form.company_name}
+                    onChange={(e) => updateForm({ company_name: e.target.value })}
+                  />
+                </div>
+              )}
+
+              <div className={`field${formErrors.company_type ? ' has-error' : ''}`}>
+                <label>Segment *{form.company && <span className="field-optional"> (from company)</span>}</label>
+                <SelectDropdown value={form.company_type} onChange={(value) => updateForm({ company_type: value as CompanyType })}
+                  options={[{ value: 'Industrial', label: 'Industrial', badge: 'B2B' }, { value: 'Domestic', label: 'Domestic', badge: 'Retail' }]}
+                  disabled={Boolean(form.company)} ariaLabel="Company segment" />
+                <FieldError message={formErrors.company_type} />
+              </div>
+
+              <div className="field">
+                <label>Primary contact</label>
+                <SelectDropdown value={form.contact} onChange={(value) => {
+                    const ct = contacts.find((x) => String(x.id) === value);
+                    updateForm({
+                      contact: value,
+                      contact_name: ct ? ct.full_name : form.contact_name,
+                      contact_phone: ct ? ct.phone : form.contact_phone,
+                      contact_email: ct ? ct.email : form.contact_email,
+                      additional_contacts: form.additional_contacts.filter((id) => id !== value),
+                    });
+                  }} placeholder="-- Type the contact below --" options={filteredContacts.map((ct) => ({ value: String(ct.id), label: ct.full_name, subtext: ct.phone }))} searchable ariaLabel="Primary contact"
+                  footerAction={{ label: 'Add New Contact', onClick: (searchText) => setQuickContact(searchText || '') }} />
+              </div>
+
+              <div className="field">
+                <label>Other contacts</label>
+                {form.additional_contacts.length > 0 && (
+                  <div className="lead-chip-list">
+                    {form.additional_contacts.map((id) => {
+                      const ct = contacts.find((x) => String(x.id) === id);
+                      return (
+                        <span key={id} className="lead-chip">
+                          {ct ? ct.full_name : `Contact #${id}`}
+                          <button
+                            type="button"
+                            aria-label={`Remove ${ct ? ct.full_name : 'contact'}`}
+                            onClick={() => updateForm({ additional_contacts: form.additional_contacts.filter((x) => x !== id) })}
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+                <SelectDropdown
+                  value=""
+                  onChange={(value) => {
+                    if (value && !form.additional_contacts.includes(value)) {
+                      updateForm({ additional_contacts: [...form.additional_contacts, value] });
+                    }
+                  }}
+                  placeholder="+ Add another contact"
+                  highlightWhenSet={false}
+                  options={filteredContacts
+                    .filter((ct) => String(ct.id) !== form.contact && !form.additional_contacts.includes(String(ct.id)))
+                    .map((ct) => ({ value: String(ct.id), label: ct.full_name, subtext: ct.phone }))}
+                  searchable
+                  ariaLabel="Add another contact"
+                />
+              </div>
+
+              {!form.contact && (
+                <>
+                  <div className={`field${formErrors.contact_name ? ' has-error' : ''}`}>
+                    <label htmlFor="lead-contact-name">Contact person{!form.additional_contacts.length ? ' *' : ''}</label>
+                    <input
+                      id="lead-contact-name"
+                      className="input"
+                      value={form.contact_name}
+                      onChange={(e) => updateForm({ contact_name: e.target.value })}
+                    />
+                    <FieldError message={formErrors.contact_name} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="lead-contact-phone">Contact phone</label>
+                    <input
+                      id="lead-contact-phone"
+                      className="input"
+                      inputMode="tel"
+                      value={form.contact_phone}
+                      onChange={(e) => updateForm({ contact_phone: e.target.value })}
+                    />
+                  </div>
+                </>
+              )}
             </div>
+          </section>
 
-            <div className="field">
-              <label>Assigned To *</label>
-              <SelectDropdown value={form.assigned_to} onChange={(value) => setForm({ ...form, assigned_to: value })}
-                placeholder="Select sales owner" options={assignableUsers.map((u) => ({ value: String(u.id), label: `${u.full_name} (${u.primary_role})` }))} ariaLabel="Assigned to" />
-            </div>
-
-            <div className="field">
-              <label>Existing Company (Optional)</label>
-              <SelectDropdown
-                searchable
-                onSearch={handleCompanySearch}
-                searchLoading={companySearchLoading}
-                value={form.company}
-                onChange={(value) => {
-                  const comp = companies.find((c) => String(c.id) === value);
-                  setForm({
-                    ...form,
-                    company: value,
-                    company_name: comp ? comp.name : form.company_name,
-                    company_type: comp ? comp.company_type : form.company_type,
-                    contact: '',
-                    additional_contacts: [],
-                  });
-                }}
-                options={[
-                  ...(form.company && !companies.some((c) => String(c.id) === form.company)
-                    ? [{ value: form.company, label: form.company_name || `Company #${form.company}`, badge: form.company_type }]
-                    : []),
-                  ...companies.map((c) => ({
-                    value: String(c.id),
-                    label: c.name,
-                    badge: c.company_type,
-                    subtext: [c.code, c.city].filter(Boolean).join(' · ') || undefined,
-                  })),
-                ]}
-                placeholder="-- New / Unlisted Prospect --"
-                ariaLabel="Existing company"
-                footerAction={{
-                  label: 'Add New Company',
-                  onClick: (searchText) => {
-                    setNewCompanyForm((prev) => ({
-                      ...prev,
-                      name: searchText || (!form.company ? form.company_name : ''),
-                      company_type: form.company_type || 'Industrial',
-                    }));
-                    setNewCompanyModalOpen(true);
-                  },
-                }}
-              />
-            </div>
-
-            <div className="field">
-              <label>Company / Prospect Name</label>
+          {/* 2 · Requirement */}
+          <section className="lead-form-section">
+            <h3 className="lead-form-heading"><span>2</span> Requirement</h3>
+            <div className={`field${formErrors.title ? ' has-error' : ''}`}>
+              <label htmlFor="lead-title">Title / requirement *</label>
               <input
+                id="lead-title"
                 className="input"
-                placeholder="Company or domestic client name"
-                value={form.company_name}
-                onChange={(e) => setForm({ ...form, company_name: e.target.value })}
+                placeholder="e.g. 25 Wire-Mesh Trolleys for Chakan Hub"
+                value={form.title}
+                onChange={(e) => updateForm({ title: e.target.value })}
               />
+              <FieldError message={formErrors.title} />
             </div>
 
             <div className="field">
-              <label>Company Segment *</label>
-              <SelectDropdown value={form.company_type} onChange={(value) => setForm({ ...form, company_type: value as CompanyType })}
-                options={[{ value: 'Industrial', label: 'Industrial', badge: 'B2B' }, { value: 'Domestic', label: 'Domestic', badge: 'Retail' }]}
-                disabled={Boolean(form.company)} ariaLabel="Company segment" />
-            </div>
-
-            <div className="field">
-              <label>Primary Contact</label>
-              <SelectDropdown value={form.contact} onChange={(value) => {
-                  const ct = contacts.find((x) => String(x.id) === value);
-                  setForm({
-                    ...form,
-                    contact: value,
-                    contact_name: ct ? ct.full_name : form.contact_name,
-                    contact_phone: ct ? ct.phone : form.contact_phone,
-                    contact_email: ct ? ct.email : form.contact_email,
-                  });
-                }} placeholder="-- Enter Contact Manually --" options={filteredContacts.map((ct) => ({ value: String(ct.id), label: `${ct.full_name} (${ct.phone})` }))} searchable ariaLabel="Primary contact" />
-            </div>
-
-            <div className="field">
-              <label>Additional Contacts</label>
-              <select
-                className="select"
-                multiple
-                size={3}
-                value={form.additional_contacts}
-                onChange={(e) => setForm({
-                  ...form,
-                  additional_contacts: Array.from(e.target.selectedOptions, (option) => option.value),
+              <label>Products</label>
+              <div style={{ display: 'grid', gap: 8 }}>
+                {form.product_lines.map((line, index) => {
+                  const setLine = (patch: Partial<typeof line>) => updateProductLines(form.product_lines.map((item, lineIndex) => (
+                    lineIndex === index ? { ...item, ...patch } : item
+                  )));
+                  return (
+                    <div key={`product-line-${index}`} className="lead-product-editor">
+                      {line.custom ? (
+                        <div className="lead-custom-item">
+                          <input
+                            className="input"
+                            aria-label={`Custom item ${index + 1}`}
+                            placeholder="Describe the item, e.g. SS 304 tray trolley, 6 trays, 1200 × 600"
+                            maxLength={200}
+                            value={line.custom_name}
+                            onChange={(e) => setLine({ custom_name: e.target.value })}
+                          />
+                          <span className="lead-custom-tag">Custom item</span>
+                          <button type="button" className="lead-link-btn" onClick={() => setLine({ custom: false, custom_name: '' })}>
+                            Pick from catalogue
+                          </button>
+                        </div>
+                      ) : (
+                        <SelectDropdown value={line.product} placeholder="Select a product…"
+                          ariaLabel={`Product ${index + 1}`} options={products.filter((p) => p.is_active || String(p.id) === line.product).map((p) => ({ value: String(p.id), label: `${p.code} — ${p.name} (${formatINR(p.base_selling_price_inr)})` }))}
+                          onChange={(value) => setLine({ product: value })} searchable
+                          footerAction={{
+                            label: 'Not in the list? Add as custom item',
+                            onClick: (searchText) => setLine({ custom: true, product: '', custom_name: searchText || '' }),
+                          }} />
+                      )}
+                      <input
+                        type="number"
+                        step="0.001"
+                        min="0.001"
+                        className="input"
+                        aria-label={`Quantity for product ${index + 1}`}
+                        value={line.quantity}
+                        onChange={(e) => setLine({ quantity: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        aria-label={`Remove product ${index + 1}`}
+                        onClick={() => updateProductLines(form.product_lines.filter((_, lineIndex) => lineIndex !== index))}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  );
                 })}
-              >
-                {filteredContacts
-                  .filter((ct) => String(ct.id) !== form.contact)
-                  .map((ct) => (
-                    <option key={ct.id} value={ct.id}>{ct.full_name} ({ct.phone})</option>
-                  ))}
-              </select>
-              <span className="muted" style={{ fontSize: 11 }}>Hold Ctrl to select more than one contact.</span>
+                <div className="lead-product-add">
+                  <button
+                    type="button"
+                    className="lead-link-btn"
+                    onClick={() => updateProductLines([...form.product_lines, { product: '', quantity: '1', custom_name: '', custom: false }])}
+                  >
+                    <Plus size={14} /> Add product
+                  </button>
+                  <button
+                    type="button"
+                    className="lead-link-btn"
+                    onClick={() => updateProductLines([...form.product_lines, { product: '', quantity: '1', custom_name: '', custom: true }])}
+                  >
+                    <Plus size={14} /> Add custom item
+                  </button>
+                </div>
+              </div>
             </div>
 
-            <div className="field">
-              <label>Contact Person{!form.contact && !form.additional_contacts.length ? ' *' : ''}</label>
+            <div className="field lead-value-field">
+              <label htmlFor="lead-value">Estimated value (₹) <span className="field-optional">· calculated from the products, you can change it</span></label>
               <input
-                className="input"
-                required={!form.contact && !form.additional_contacts.length}
-                value={form.contact_name}
-                onChange={(e) => setForm({ ...form, contact_name: e.target.value })}
-              />
-            </div>
-
-            <div className="field">
-              <label>Contact Phone</label>
-              <input className="input" value={form.contact_phone} onChange={(e) => setForm({ ...form, contact_phone: e.target.value })} />
-            </div>
-
-            <div className="field">
-              <label>Estimated Value (INR)</label>
-              <input
+                id="lead-value"
                 type="number"
                 step="0.01"
                 min="0"
                 className="input"
                 value={form.estimated_value_inr}
-                onChange={(e) => setForm({ ...form, estimated_value_inr: e.target.value })}
+                onChange={(e) => updateForm({ estimated_value_inr: e.target.value })}
               />
             </div>
 
             <div className="field">
-              <label>Expected Close Date</label>
-              <CustomDatePicker ariaLabel="Expected close date" value={form.expected_close_date}
-                onChange={(value) => setForm({ ...form, expected_close_date: value })} />
+              <label htmlFor="lead-notes">Notes / requirement details</label>
+              <textarea id="lead-notes" className="textarea" value={form.notes} onChange={(e) => updateForm({ notes: e.target.value })} />
             </div>
 
             <div className="field">
-              <label>Marketing / Lead Source *</label>
-              <SelectDropdown value={form.source} onChange={(value) => setForm({ ...form, source: value })}
-                options={SOURCES.map((s) => ({ value: s, label: s }))} ariaLabel="Marketing / Lead Source" />
-            </div>
-
-            <div className="field">
-              <label>Stage *</label>
-              <SelectDropdown value={form.stage} onChange={(value) => setForm({ ...form, stage: value as LeadStage })}
-                options={STAGES.map((s) => ({ value: s, label: s }))} ariaLabel="Stage" />
-            </div>
-
-            <div className="field">
-              <label>Priority</label>
-              <SelectDropdown value={form.priority} onChange={(value) => setForm({ ...form, priority: value as LeadItem['priority'] })}
-                options={PRIORITIES.map((p) => ({ value: p, label: p }))} ariaLabel="Priority" />
-            </div>
-
-            <div className="field">
-              <label>Next Follow-up Date</label>
-              <CustomDatePicker ariaLabel="Next follow-up date" value={form.next_followup_date}
-                onChange={(value) => setForm({ ...form, next_followup_date: value })} />
-            </div>
-          </div>
-
-          <div className="field">
-            <label>Product Details</label>
-            <div style={{ display: 'grid', gap: 8 }}>
-              {form.product_lines.map((line, index) => (
-                <div key={`product-line-${index}`} className="lead-product-editor">
-                  <SelectDropdown value={line.product} placeholder="-- Custom / General Enquiry --"
-                    ariaLabel={`Product ${index + 1}`} options={products.map((p) => ({ value: String(p.id), label: `${p.code} — ${p.name} (${formatINR(p.base_selling_price_inr)})` }))}
-                    onChange={(value) => updateProductLines(form.product_lines.map((item, lineIndex) => (
-                      lineIndex === index ? { ...item, product: value } : item
-                    )))} searchable />
-                  <input
-                    type="number"
-                    step="0.001"
-                    min="0.001"
-                    className="input"
-                    aria-label={`Quantity for product ${index + 1}`}
-                    value={line.quantity}
-                    onChange={(e) => updateProductLines(form.product_lines.map((item, lineIndex) => (
-                      lineIndex === index ? { ...item, quantity: e.target.value } : item
-                    )))}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    aria-label={`Remove product ${index + 1}`}
-                    onClick={() => updateProductLines(form.product_lines.filter((_, lineIndex) => lineIndex !== index))}
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              ))}
-              <div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => updateProductLines([...form.product_lines, { product: '', quantity: '1' }])}
-                >
-                  <Plus size={14} />
-                  <span>Add Product</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="field">
-            <label>Notes / Requirement Details</label>
-            <textarea className="textarea" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          </div>
-
-          <div className="field">
-            <label>Tags (comma-separated)</label>
-            <input
-              className="input"
-              placeholder="Priority, Trade Show, Follow-up"
-              value={form.tags}
-              onChange={(e) => setForm({ ...form, tags: e.target.value })}
-            />
-          </div>
-
-          <div className="field">
-            <label htmlFor="lead-document">Supporting Document (Optional)</label>
-            <input
-              id="lead-document"
-              type="file"
-              accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.png,.jpg,.jpeg"
-              style={{ display: 'none' }}
-              onChange={(e) => setDocumentFile(e.target.files?.[0] || null)}
-            />
-            <label
-              htmlFor="lead-document"
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                const dropped = e.dataTransfer.files?.[0];
-                if (dropped) setDocumentFile(dropped);
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                padding: '10px 12px',
-                borderRadius: 10,
-                border: documentFile
-                  ? '1px solid rgba(59, 130, 246, 0.55)'
-                  : '1.5px dashed rgba(148, 163, 184, 0.7)',
-                background: documentFile
-                  ? 'rgba(239, 246, 255, 0.72)'
-                  : 'rgba(248, 250, 252, 0.78)',
-                backdropFilter: 'blur(8px)',
-                cursor: 'pointer',
-                transition: 'border-color 0.15s ease, background-color 0.15s ease',
-              }}
-            >
-              <span style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                <span
-                  style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: 9,
-                    background: documentFile
-                      ? 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)'
-                      : 'rgba(219, 234, 254, 0.85)',
-                    color: documentFile ? '#ffffff' : '#1d4ed8',
-                    border: '1px solid rgba(147, 197, 253, 0.7)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                  }}
-                >
-                  {documentFile ? <FileText size={16} /> : <Upload size={16} />}
-                </span>
-                <span style={{ minWidth: 0 }}>
-                  <span
-                    style={{
-                      display: 'block',
-                      fontSize: 13,
-                      fontWeight: 600,
-                      color: '#0f172a',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {documentFile ? documentFile.name : 'Click or drop file to attach document'}
-                  </span>
-                  <span style={{ display: 'block', fontSize: 11, color: '#64748b', marginTop: 1 }}>
+              <label htmlFor="lead-document">Supporting document <span className="field-optional">(optional)</span></label>
+              <input
+                id="lead-document"
+                type="file"
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.png,.jpg,.jpeg"
+                style={{ display: 'none' }}
+                onChange={(e) => setDocumentFile(e.target.files?.[0] || null)}
+              />
+              <label
+                htmlFor="lead-document"
+                className={`lead-upload${documentFile ? ' has-file' : ''}`}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const dropped = e.dataTransfer.files?.[0];
+                  if (dropped) setDocumentFile(dropped);
+                }}
+              >
+                <span className="lead-upload-icon">{documentFile ? <FileText size={16} /> : <Upload size={16} />}</span>
+                <span className="lead-upload-text">
+                  <span className="lead-upload-name">{documentFile ? documentFile.name : 'Click or drop a file to attach it'}</span>
+                  <span className="lead-upload-hint">
                     {documentFile
                       ? `${documentFile.size >= 1024 * 1024 ? `${(documentFile.size / (1024 * 1024)).toFixed(2)} MB` : `${Math.max(1, Math.round(documentFile.size / 1024))} KB`} · Ready to upload`
                       : 'PDF, Word, Excel, text, or image files up to 10 MB'}
                   </span>
                 </span>
-              </span>
-
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                <span className="btn btn-secondary btn-sm" style={{ minHeight: 28, padding: '3px 10px', pointerEvents: 'none' }}>
-                  {documentFile ? 'Change' : 'Browse'}
+                <span className="lead-upload-actions">
+                  <span className="btn btn-secondary btn-sm" style={{ pointerEvents: 'none' }}>{documentFile ? 'Change' : 'Browse'}</span>
+                  {documentFile && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      title="Remove file"
+                      aria-label="Remove attached file"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setDocumentFile(null);
+                        const inputEl = document.getElementById('lead-document') as HTMLInputElement | null;
+                        if (inputEl) inputEl.value = '';
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
                 </span>
-                {documentFile && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    style={{ minHeight: 28, width: 28, padding: 0 }}
-                    title="Remove file"
-                    aria-label="Remove attached file"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setDocumentFile(null);
-                      const inputEl = document.getElementById('lead-document') as HTMLInputElement | null;
-                      if (inputEl) inputEl.value = '';
-                    }}
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-              </span>
-            </label>
-            {!documentFile && editingLead?.document && (
-              <a
-                href={editingLead.document}
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ color: '#1d4ed8', fontSize: 12, textDecoration: 'underline', textUnderlineOffset: 3 }}
-              >
-                Current: {editingLead.document.split('/').pop() || 'Open attached document'}
-              </a>
+              </label>
+              {!documentFile && editingLead?.document && (
+                <a className="lead-current-doc" href={editingLead.document} target="_blank" rel="noopener noreferrer">
+                  Current: {editingLead.document.split('/').pop() || 'Open attached document'}
+                </a>
+              )}
+            </div>
+          </section>
+
+          {/* 3 · Pipeline */}
+          <section className="lead-form-section">
+            <h3 className="lead-form-heading"><span>3</span> Pipeline</h3>
+            <div className="form-grid lead-form-grid-3">
+              <div className={`field${formErrors.source ? ' has-error' : ''}`}>
+                <label>Source *</label>
+                <SelectDropdown value={form.source} onChange={(value) => updateForm({ source: value })}
+                  options={SOURCES.map((s) => ({ value: s, label: s }))} searchable ariaLabel="Marketing / Lead Source"
+                  footerAction={{ label: 'Add New Source', onClick: (searchText) => setQuickSource(searchText || '') }} />
+                <FieldError message={formErrors.source} />
+              </div>
+              <div className={`field${formErrors.stage ? ' has-error' : ''}`}>
+                <label>Stage *</label>
+                <SelectDropdown value={form.stage} onChange={(value) => updateForm({ stage: value as LeadStage })}
+                  options={STAGES.map((s) => ({ value: s, label: s }))} ariaLabel="Stage" />
+                <FieldError message={formErrors.stage} />
+              </div>
+              <div className={`field${formErrors.priority ? ' has-error' : ''}`}>
+                <label>Priority *</label>
+                <SelectDropdown value={form.priority} onChange={(value) => updateForm({ priority: value as LeadItem['priority'] })}
+                  options={PRIORITIES.map((p) => ({ value: p, label: p }))} ariaLabel="Priority" />
+                <FieldError message={formErrors.priority} />
+              </div>
+              <div className={`field${formErrors.assigned_to ? ' has-error' : ''}`}>
+                <label>Owner *</label>
+                <SelectDropdown value={form.assigned_to} onChange={(value) => updateForm({ assigned_to: value })}
+                  placeholder="Select sales owner"
+                  options={assignableUsers.map((u) => ({ value: String(u.id), label: u.id === user?.id ? `${u.full_name} (you)` : u.full_name, subtext: u.primary_role }))}
+                  ariaLabel="Assigned to" />
+                <FieldError message={formErrors.assigned_to} />
+              </div>
+              <div className="field">
+                <label>Next follow-up</label>
+                <CustomDatePicker ariaLabel="Next follow-up date" value={form.next_followup_date}
+                  onChange={(value) => updateForm({ next_followup_date: value })} />
+              </div>
+              <div className="field">
+                <label>Expected close</label>
+                <CustomDatePicker ariaLabel="Expected close date" value={form.expected_close_date}
+                  onChange={(value) => updateForm({ expected_close_date: value })} />
+              </div>
+              {(PIPELINES.length > 1 || formErrors.pipeline) && (
+                <div className={`field${formErrors.pipeline ? ' has-error' : ''}`}>
+                  <label>Pipeline *</label>
+                  <SelectDropdown value={form.pipeline} onChange={(value) => updateForm({ pipeline: value })}
+                    options={PIPELINES.map((pipeline) => ({ value: pipeline, label: pipeline }))} ariaLabel="Pipeline" />
+                  <FieldError message={formErrors.pipeline} />
+                </div>
+              )}
+            </div>
+            <div className="field">
+              <label htmlFor="lead-tags">Tags <span className="field-optional">(separate with commas)</span></label>
+              <input
+                id="lead-tags"
+                className="input"
+                placeholder="Priority, Trade Show, Follow-up"
+                value={form.tags}
+                onChange={(e) => updateForm({ tags: e.target.value })}
+              />
+            </div>
+            {PIPELINES.length === 1 && (
+              <p className="lead-form-note">Pipeline: {form.pipeline || PIPELINES[0]}, set automatically while it is the only one.</p>
             )}
-          </div>
+          </section>
 
           <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
             <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? 'Saving...' : editingLead ? 'Save Changes' : cloneSource ? 'Create Cloned Lead' : 'Create Lead'}
+              {saving ? 'Saving...' : editingLead ? 'Save changes' : cloneSource ? 'Create cloned lead' : 'Create lead'}
             </button>
           </div>
         </form>
       </Modal>
+
+      <QuickSourceModal
+        open={quickSource !== null}
+        initialName={quickSource || ''}
+        onClose={() => setQuickSource(null)}
+        onCreated={(name) => {
+          addSource(name);
+          setForm((prev) => ({ ...prev, source: name }));
+          setQuickSource(null);
+        }}
+      />
+
+      <QuickContactModal
+        open={quickContact !== null}
+        initialName={quickContact || ''}
+        company={form.company}
+        companyName={form.company_name}
+        companyType={form.company_type}
+        knownContacts={contacts}
+        onClose={() => setQuickContact(null)}
+        onCreated={(ct) => {
+          setContacts((prev) => [ct as unknown as SalesContactItem, ...prev]);
+          setForm((prev) => ({
+            ...prev,
+            contact: String(ct.id),
+            contact_name: ct.full_name,
+            contact_phone: ct.phone,
+            contact_email: ct.email || prev.contact_email,
+          }));
+          setQuickContact(null);
+        }}
+        onUseExisting={(id) => {
+          const ct = contacts.find((c) => c.id === id);
+          if (ct) {
+            setForm((prev) => ({
+              ...prev,
+              company: prev.company || (ct.company ? String(ct.company) : ''),
+              contact: String(ct.id),
+              contact_name: ct.full_name,
+              contact_phone: ct.phone,
+              contact_email: ct.email || prev.contact_email,
+            }));
+          }
+          setQuickContact(null);
+        }}
+      />
 
       {/* Quick Add New Company Modal */}
       <Modal
@@ -1918,25 +2130,54 @@ export function SalesLeadsPage() {
       <Modal
         open={Boolean(stageModalLead)}
         onClose={() => setStageModalLead(null)}
-        title={`Update Stage: ${stageModalLead?.lead_code || ''}`}
+        title={`Change stage: ${stageModalLead?.lead_code || ''}`}
       >
         <form onSubmit={handleStageSubmit} style={{ display: 'grid', gap: 14 }}>
           <div className="field">
-            <label>New Pipeline Stage *</label>
-            <select className="select" value={stageNext} onChange={(e) => setStageNext(e.target.value as LeadStage)}>
+            <label id="stage-steps-label">Move to *</label>
+            <div className="lead-stage-steps" role="radiogroup" aria-labelledby="stage-steps-label">
               {STAGES.map((s) => (
-                <option key={s} value={s}>{s}</option>
+                <button
+                  key={s}
+                  type="button"
+                  role="radio"
+                  aria-checked={stageNext === s}
+                  className={`lead-stage-step stage-${STAGE_TONE[s]}${stageNext === s ? ' selected' : ''}`}
+                  onClick={() => setStageNext(s)}
+                >
+                  {s}
+                  {stageModalLead?.stage === s && <span className="lead-stage-step-now">now</span>}
+                </button>
               ))}
-            </select>
+            </div>
           </div>
+
+          {DEAL_STAGES.includes(stageNext) && stageDeal && stageModalLead && (
+            <DealTermsFields lead={stageModalLead} value={stageDeal} onChange={setStageDeal}
+              errors={stageDealErrors} withReceived={stageNext === 'Won'} />
+          )}
 
           {stageNext === 'Lost' && (
             <div className="field">
-              <label>Lost Reason *</label>
+              <label htmlFor="lead-lost-reason">Lost reason *</label>
+              <div className="lead-chip-list" role="group" aria-label="Common reasons">
+                {LOST_REASONS.map((reason) => (
+                  <button
+                    key={reason}
+                    type="button"
+                    className={`lead-quick-chip${lostReason === reason ? ' active' : ''}`}
+                    aria-pressed={lostReason === reason}
+                    onClick={() => setLostReason(reason)}
+                  >
+                    {reason}
+                  </button>
+                ))}
+              </div>
               <input
+                id="lead-lost-reason"
                 className="input"
                 required
-                placeholder="Price, competitor, delivery timeline..."
+                placeholder="Pick one above or type the reason"
                 value={lostReason}
                 onChange={(e) => setLostReason(e.target.value)}
               />
@@ -1944,10 +2185,10 @@ export function SalesLeadsPage() {
           )}
 
           <div className="field">
-            <label>Stage Update Note</label>
+            <label>Note <span className="field-optional">(optional)</span></label>
             <textarea
               className="textarea"
-              placeholder="Optional summary to append & log..."
+              placeholder="What happened? This is added to the lead's timeline."
               value={stageNote}
               onChange={(e) => setStageNote(e.target.value)}
             />
@@ -1956,7 +2197,7 @@ export function SalesLeadsPage() {
           <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="btn btn-secondary" onClick={() => setStageModalLead(null)}>Cancel</button>
             <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? 'Updating...' : 'Update Stage'}
+              {saving ? 'Updating...' : 'Change stage'}
             </button>
           </div>
         </form>
@@ -1966,21 +2207,21 @@ export function SalesLeadsPage() {
       <Modal
         open={Boolean(followupLead)}
         onClose={() => setFollowupLead(null)}
-        title={`Schedule Followup: ${followupLead?.lead_code || ''}`}
+        title={`Schedule follow-up: ${followupLead?.lead_code || ''}`}
       >
         <form onSubmit={handleScheduleFollowup} style={{ display: 'grid', gap: 14 }}>
           <div className="form-grid">
             <div className="field">
-              <label>Followup Type</label>
-              <select className="select" value={fuType} onChange={(e) => setFuType(e.target.value as typeof fuType)}>
-                <option value="Call">Call</option>
-                <option value="WhatsApp">WhatsApp</option>
-                <option value="Email">Email</option>
-                <option value="Site Visit">Site Visit</option>
-                <option value="Demo / Meeting">Demo / Meeting</option>
-                <option value="Quotation Followup">Quotation Followup</option>
-              </select>
+              <label>Follow-up type</label>
+              <SelectDropdown
+                value={fuType}
+                onChange={(value) => setFuType(value as FollowupType)}
+                options={FOLLOWUP_TYPES.map((t) => ({ value: t, label: t }))}
+                ariaLabel="Follow-up type"
+                highlightWhenSet={false}
+              />
             </div>
+            {fuType === 'Call' && <CallRuleNote />}
             <div className="field">
               <label>Due Date *</label>
               <CustomDatePicker ariaLabel="Followup due date" value={fuDate} onChange={setFuDate} />
@@ -1999,7 +2240,7 @@ export function SalesLeadsPage() {
           <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="btn btn-secondary" onClick={() => setFollowupLead(null)}>Cancel</button>
             <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? 'Scheduling...' : 'Schedule Followup'}
+              {saving ? 'Scheduling...' : 'Schedule follow-up'}
             </button>
           </div>
         </form>
@@ -2008,7 +2249,7 @@ export function SalesLeadsPage() {
       <Modal
         open={Boolean(noteLead)}
         onClose={() => setNoteLead(null)}
-        title={`Add Notes${noteLead ? `: ${noteLead.lead_code}` : ''}`}
+        title={`Add note${noteLead ? `: ${noteLead.lead_code}` : ''}`}
       >
         <form onSubmit={handleAddLeadNote} style={{ display: 'grid', gap: 14 }}>
           <div className="field">
@@ -2035,7 +2276,7 @@ export function SalesLeadsPage() {
       <Modal
         open={Boolean(tagLead)}
         onClose={() => setTagLead(null)}
-        title={`Add Tags${tagLead ? `: ${tagLead.lead_code}` : ''}`}
+        title={`Edit tags${tagLead ? `: ${tagLead.lead_code}` : ''}`}
       >
         <form onSubmit={handleSaveLeadTags} style={{ display: 'grid', gap: 14 }}>
           <div className="field">
@@ -2056,168 +2297,6 @@ export function SalesLeadsPage() {
             </button>
           </div>
         </form>
-      </Modal>
-
-      <Modal
-        open={Boolean(quotationLead)}
-        onClose={() => setQuotationLead(null)}
-        title={`Create Quotation${quotationLead ? `: ${quotationLead.lead_code}` : ''}`}
-      >
-        {quotationLoading ? (
-          <LoadingState label="Loading projects and units..." />
-        ) : (
-          <>
-            {quotationError && (
-              <ErrorBanner
-                message={quotationError}
-                onRetry={() => {
-                  if (quotationLead) void openCreateQuotation(quotationLead);
-                }}
-              />
-            )}
-            <form onSubmit={handleCreateQuotation} style={{ display: 'grid', gap: 14 }}>
-              <div className="field">
-                <label htmlFor="lead-quote-project">Existing Project *</label>
-                <select
-                  id="lead-quote-project"
-                  className="select"
-                  required
-                  value={quotationForm.project}
-                  disabled={!quotationProjectsForLead.length}
-                  onChange={(event) => setQuotationForm({ ...quotationForm, project: event.target.value })}
-                >
-                  <option value="">Select a project</option>
-                  {quotationProjectsForLead.map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.project_code} — {project.title}
-                    </option>
-                  ))}
-                </select>
-                <span className="muted" style={{ fontSize: 11 }}>
-                  {quotationProjectsForLead.length
-                    ? 'The quotation will use this project’s customer.'
-                    : quotationLead?.company
-                      ? 'No existing project is linked to this lead’s company.'
-                      : 'Create a project before creating a quotation.'}
-                </span>
-              </div>
-              <div className="field">
-                <label>Customer</label>
-                <input className="input" readOnly value={selectedQuotationProject?.customer_name || ''} placeholder="Choose a project first" />
-              </div>
-              <div className="field">
-                <label htmlFor="lead-quote-title">Quotation Title *</label>
-                <input
-                  id="lead-quote-title"
-                  className="input"
-                  required
-                  maxLength={200}
-                  value={quotationForm.title}
-                  onChange={(event) => setQuotationForm({ ...quotationForm, title: event.target.value })}
-                />
-              </div>
-              <div className="form-grid">
-                <div className="field">
-                  <label htmlFor="lead-quote-product">Product</label>
-                  <select
-                    id="lead-quote-product"
-                    className="select"
-                    value={quotationForm.product}
-                    onChange={(event) => {
-                      const productId = event.target.value;
-                      const product = products.find((item) => String(item.id) === productId);
-                      setQuotationForm({
-                        ...quotationForm,
-                        product: productId,
-                        unit: product ? String(product.unit) : quotationForm.unit,
-                      });
-                    }}
-                  >
-                    <option value="">Custom / General</option>
-                    {products.map((product) => (
-                      <option key={product.id} value={product.id}>{product.code} — {product.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="lead-quote-quantity">Quantity *</label>
-                  <input
-                    id="lead-quote-quantity"
-                    className="input"
-                    type="number"
-                    min="0.001"
-                    step="0.001"
-                    required
-                    value={quotationForm.quantity}
-                    onChange={(event) => setQuotationForm({ ...quotationForm, quantity: event.target.value })}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="lead-quote-unit">Unit *</label>
-                  <select
-                    id="lead-quote-unit"
-                    className="select"
-                    required
-                    value={quotationForm.unit}
-                    disabled={Boolean(quotationForm.product)}
-                    onChange={(event) => setQuotationForm({ ...quotationForm, unit: event.target.value })}
-                  >
-                    <option value="">Select a unit</option>
-                    {quotationUnits.map((unit) => (
-                      <option key={unit.id} value={unit.id}>{unit.code} — {unit.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="lead-quote-price">Selling Price (INR) *</label>
-                  <input
-                    id="lead-quote-price"
-                    className="input"
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    required
-                    value={quotationForm.selling_price_inr}
-                    onChange={(event) => setQuotationForm({ ...quotationForm, selling_price_inr: event.target.value })}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="lead-quote-delivery">Promised Delivery Date</label>
-                  <CustomDatePicker
-                    ariaLabel="Promised Delivery Date"
-                    value={quotationForm.promised_delivery_date}
-                    onChange={(val) => setQuotationForm({ ...quotationForm, promised_delivery_date: val })}
-                  />
-                </div>
-              </div>
-              {quotationLead?.product_lines && quotationLead.product_lines.length > 1 && (
-                <span className="muted" style={{ fontSize: 11 }}>
-                  This quotation supports one product. Select the item to quote; other lead products remain unchanged.
-                </span>
-              )}
-              <div className="field">
-                <label htmlFor="lead-quote-notes">Notes</label>
-                <textarea
-                  id="lead-quote-notes"
-                  className="textarea"
-                  rows={3}
-                  value={quotationForm.notes}
-                  onChange={(event) => setQuotationForm({ ...quotationForm, notes: event.target.value })}
-                />
-              </div>
-              <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setQuotationLead(null)}>Cancel</button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={quotationSaving || !quotationProjectsForLead.length || !quotationUnits.length}
-                >
-                  {quotationSaving ? 'Creating...' : 'Create Draft Quotation'}
-                </button>
-              </div>
-            </form>
-          </>
-        )}
       </Modal>
 
       <Modal

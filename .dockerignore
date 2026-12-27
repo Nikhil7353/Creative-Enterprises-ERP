@@ -1,0 +1,15 @@
+.git
+.pgdata
+.pgdata.log
+Claude outputs
+new design
+**/node_modules
+**/dist
+**/.venv
+**/__pycache__
+**/.env
+**/*.tsbuildinfo
+backend/media
+backend/staticfiles
+frontend/design-previews
+backend/core/management/commands/seed_demo.py
