@@ -270,6 +270,8 @@ class GlobalSearchView(APIView):
         if not q:
             return Response({"results": []})
 
+        from core.permissions import is_design_only
+        from design.services import jobs_for
         from finance.models import Invoice
         from masters.models import Customer, Item, Product
         from production.models import WorkOrder
@@ -278,7 +280,15 @@ class GlobalSearchView(APIView):
         from sales.models import Lead, SalesContact, SalesOrder, SalesTask
         from sales.scoping import contacts_for, leads_for, tasks_for
 
-        results = []
+        results = [
+            {"type": "Design job", "label": f"{job.job_code} — {job.title}", "sub": " · ".join(x for x in [job.status, job.customer_name] if x), "link": f"/design/jobs/{job.id}"}
+            for job in jobs_for(request.user).filter(Q(job_code__icontains=q) | Q(title__icontains=q) | Q(customer_name__icontains=q)).order_by("-id")[:5]
+        ]
+        if is_design_only(request.user):
+            # Nothing below is for designers: it leads to prices, customers and invoices.
+            for item in Item.objects.filter(Q(code__icontains=q) | Q(name__icontains=q))[:5]:
+                results.append({"type": "Material", "label": f"{item.code} — {item.name}", "sub": item.get_form_display(), "link": "/design/bom?tab=materials"})
+            return Response({"results": results})
         is_sales_only = user_has_any_role(request.user, [ROLE_SALES]) and not user_has_any_role(request.user, [ROLE_OWNER])
 
         if user_has_any_role(request.user, [ROLE_OWNER, ROLE_SALES]):
@@ -393,6 +403,10 @@ def _apply_due_urgency(entry: dict, due_date, today) -> dict:
 
 class OwnerDashboardView(APIView):
     def get(self, request):
+        from core.permissions import is_design_only
+
+        if is_design_only(request.user):
+            raise PermissionDenied("This dashboard is not for the Design role.")
         from finance.models import Invoice
         from inventory.models import MaterialAlert, StockAdjustmentRequest
         from logistics.models import Shipment

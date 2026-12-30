@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, ClipboardCheck, Factory, IndianRupee, PhoneMissed, PlugZap, TriangleAlert, Users } from 'lucide-react';
+import { CheckCircle2, ClipboardCheck,
+  DraftingCompass, Factory, IndianRupee, PhoneMissed, PlugZap, TriangleAlert, Users } from 'lucide-react';
 import { api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { AdminHead, ErrorBanner, LoadingState, MetricStrip, Money, Panel } from '../../components/ui';
@@ -77,6 +78,7 @@ export function AdminOverviewPage() {
   if (loading && !approvals && !ops) return <LoadingState label="Loading your overview…" />;
 
   const pending = approvals?.pending || [];
+  const design = approvals?.design || [];
   const exceptions = ops?.exceptions || [];
   const k = sales?.kpis;
   const firstName = (user?.full_name || user?.username || '').split(' ')[0];
@@ -85,7 +87,7 @@ export function AdminOverviewPage() {
   const imLate = (indiamart?.results || []).filter((r) => r.status === 'overdue');
   const rs = recv?.summary;
   const payments = recv?.pending || [];
-  const todo = pending.length + payments.length + imLate.length;
+  const todo = pending.length + design.length + payments.length + imLate.length;
   const today = new Date(`${ops?.effective_today || new Date().toISOString().slice(0, 10)}T12:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
 
   return (
@@ -131,7 +133,7 @@ export function AdminOverviewPage() {
       <div className="ad-cols">
         <Panel title="Needs you today" count={todo} flush>
           {todo === 0 ? (
-            <div className="ad-empty"><CheckCircle2 size={18} /> You're all caught up. New quotes, payments and late IndiaMART leads will appear here.</div>
+            <div className="ad-empty"><CheckCircle2 size={18} /> You're all caught up. New quotes, drawings, payments and late IndiaMART leads will appear here.</div>
           ) : (
             <ul className="ad-list">
               {pending.slice(0, 4).map((p) => (
@@ -146,6 +148,18 @@ export function AdminOverviewPage() {
                       <Money value={p.amount_inr} className="ad-row-amount" />
                       <span className={`ad-tag ${p.waiting_hours >= 24 ? 'late' : ''}`}>{waitingText(p.waiting_hours)}</span>
                     </div>
+                  </button>
+                </li>
+              ))}
+              {design.slice(0, 4).map((d) => (
+                <li key={`d-${d.kind}-${d.id}`}>
+                  <button type="button" className="ad-row" onClick={() => navigate(`/design/jobs/${d.job_id}${d.kind === 'bom' ? '?tab=bom' : ''}`)}>
+                    <span className="ad-kind quote" aria-hidden="true"><DraftingCompass size={16} /></span>
+                    <div className="ad-row-main">
+                      <div className="ad-row-title">Check {d.kind === 'bom' ? 'BOM' : 'drawing'} · {d.title}</div>
+                      <div className="ad-row-sub"><span className="num">{d.job_code}</span> · {d.customer_name} · from {d.requested_by}</div>
+                    </div>
+                    <div className="ad-row-end"><span className={`ad-tag ${d.waiting_hours >= 24 ? 'late' : ''}`}>{waitingText(d.waiting_hours)}</span></div>
                   </button>
                 </li>
               ))}
@@ -176,9 +190,9 @@ export function AdminOverviewPage() {
                   </button>
                 </li>
               ))}
-              {(pending.length > 4 || payments.length > 4 || imLate.length > 3) && (
+              {(pending.length > 4 || design.length > 4 || payments.length > 4 || imLate.length > 3) && (
                 <li className="ad-more">
-                  More waiting: {[pending.length > 4 && `${pending.length - 4} quotes`, payments.length > 4 && `${payments.length - 4} payments`, imLate.length > 3 && `${imLate.length - 3} IndiaMART leads`].filter(Boolean).join(' · ')}
+                  More waiting: {[pending.length > 4 && `${pending.length - 4} quotes`, design.length > 4 && `${design.length - 4} designs`, payments.length > 4 && `${payments.length - 4} payments`, imLate.length > 3 && `${imLate.length - 3} IndiaMART leads`].filter(Boolean).join(' · ')}
                 </li>
               )}
             </ul>

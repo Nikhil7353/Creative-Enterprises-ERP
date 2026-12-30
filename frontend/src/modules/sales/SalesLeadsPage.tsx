@@ -26,6 +26,7 @@ import {
 import { api } from '../../api/client';
 import { callByText, shortDateTime } from './indiamart';
 import { QuickContactModal, QuickSourceModal, useLeadSources } from './QuickAddDialogs';
+import { LeadDesignCard } from '../design/pages';
 import { LeadTimeline } from './LeadTimeline';
 import { CallAttempts, CallRuleNote } from './CallRule';
 import { DEAL_STAGES, DealCardLine, DealSummaryCard, DealTermsFields, dealPayload, dealProblems, dealServerErrors, initialDeal, type DealState } from './DealTerms';
@@ -1434,6 +1435,8 @@ export function SalesLeadsPage() {
                 onRetry={() => setDrawerReloadKey((key) => key + 1)}
               />
             )}
+
+            {selectedLead.stage === 'Won' && <LeadDesignCard leadId={selectedLead.id} />}
 
             <div className="lead-contact-actions">
               {telHref(selectedLead.contact_phone) && !canDial ? (

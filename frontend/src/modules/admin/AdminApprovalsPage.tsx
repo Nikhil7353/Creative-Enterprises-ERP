@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, ChevronDown, Clock, Undo2 } from 'lucide-react';
 import { api } from '../../api/client';
-import { AdminHead, EmptyState, ErrorBanner, LoadingState, SegTabs, formatINR, formatINRShort, formatQty } from '../../components/ui';
+import { AdminHead, EmptyState, ErrorBanner, LoadingState, Panel, SegTabs, formatINR, formatINRShort, formatQty } from '../../components/ui';
 import type { ApprovalsResponse, PendingApproval, QuotationItem } from '../../types/erp';
+import { DecisionDialog, type Decision } from '../design/dialogs';
+import { OwnerWaitingList } from '../design/pages';
 import { QuotationDecisionDialog, type QuoteDecision } from './QuotationDecisionDialog';
 
 function waitingText(hours: number) {
@@ -114,6 +116,8 @@ export function AdminApprovalsPage() {
   const [tab, setTab] = useState<'PENDING' | 'RECENT'>('PENDING');
   const [dialog, setDialog] = useState<{ quote: QuotationItem; decision: QuoteDecision } | null>(null);
 
+  const [designDecision, setDesignDecision] = useState<Decision | null>(null);
+
   const load = useCallback(() => {
     setError('');
     api
@@ -134,6 +138,8 @@ export function AdminApprovalsPage() {
   }, [load]);
 
   const pending = data?.pending || [];
+  const design = data?.design || [];
+  const waiting = pending.length + design.length;
   const recent = data?.recent || [];
   const pendingTotal = pending.reduce((t, p) => t + Number(p.amount_inr || 0), 0);
 
@@ -141,7 +147,14 @@ export function AdminApprovalsPage() {
     <div className="ad-page">
       <AdminHead
         title="Approvals"
-        subtitle={pending.length ? `${pending.length} quote${pending.length === 1 ? '' : 's'} waiting · ${formatINRShort(pendingTotal)} in total · oldest first` : 'Nothing waiting. Quotes appear here as soon as Sales submits them.'}
+        subtitle={
+          waiting
+            ? [
+                pending.length && `${pending.length} quote${pending.length === 1 ? '' : 's'} waiting, ${formatINRShort(pendingTotal)} in total`,
+                design.length && `${design.length} from Design`,
+              ].filter(Boolean).join(' · ')
+            : 'Nothing waiting. Quotations, drawings and BOMs appear here as soon as they are sent to you.'
+        }
       />
 
       <div className="ad-toolbar">
@@ -150,7 +163,7 @@ export function AdminApprovalsPage() {
           value={tab}
           onChange={setTab}
           tabs={[
-            { key: 'PENDING', label: 'Waiting for you', count: pending.length, tone: pending.some((p) => p.waiting_hours >= 24) ? 'late' : '' },
+            { key: 'PENDING', label: 'Waiting for you', count: waiting, tone: [...pending, ...design].some((p) => p.waiting_hours >= 24) ? 'late' : '' },
             { key: 'RECENT', label: 'Recently decided', count: recent.length },
           ]}
         />
@@ -160,15 +173,20 @@ export function AdminApprovalsPage() {
       {loading && !data ? (
         <LoadingState label="Loading approvals…" />
       ) : tab === 'PENDING' ? (
-        pending.length ? (
+        waiting ? (
           <div className="ad-page" style={{ gap: 12 }}>
+            {design.length > 0 && (
+              <Panel title="From Design" count={design.length} flush>
+                <OwnerWaitingList rows={design} canDecide onDecide={setDesignDecision} />
+              </Panel>
+            )}
             {pending.map((item) => (
               <PendingCard key={`${item.kind}-${item.id}`} item={item} onDecide={(quote, decision) => setDialog({ quote, decision })} />
             ))}
           </div>
         ) : (
           <div className="card">
-            <EmptyState title="You're all caught up" description="New quotations appear here as soon as Sales submits them." />
+            <EmptyState title="You're all caught up" description="Quotations, drawings and BOMs appear here as soon as they are sent to you." />
           </div>
         )
       ) : recent.length ? (
@@ -194,6 +212,8 @@ export function AdminApprovalsPage() {
           <EmptyState title="No decisions yet" description="Approved and sent-back quotations will be listed here." />
         </div>
       )}
+
+      {designDecision && <DecisionDialog decision={designDecision} onClose={() => setDesignDecision(null)} onDone={() => { setDesignDecision(null); load(); }} />}
 
       {dialog && (
         <QuotationDecisionDialog

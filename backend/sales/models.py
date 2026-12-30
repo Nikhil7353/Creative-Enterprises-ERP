@@ -181,10 +181,12 @@ class SalesOrder(models.Model):
 
 class BOM(models.Model):
     STATUS_DRAFT = "Draft"
+    STATUS_WITH_OWNER = "With Owner"
     STATUS_APPROVED = "Approved"
     STATUS_ARCHIVED = "Archived"
     STATUS_CHOICES = [
         (STATUS_DRAFT, "Draft"),
+        (STATUS_WITH_OWNER, "With Owner"),
         (STATUS_APPROVED, "Approved"),
         (STATUS_ARCHIVED, "Archived"),
     ]
@@ -193,9 +195,15 @@ class BOM(models.Model):
     version = models.PositiveIntegerField(default=1)
     product = models.ForeignKey(Product, null=True, blank=True, on_delete=models.SET_NULL, related_name="boms")
     sales_order = models.ForeignKey(SalesOrder, null=True, blank=True, on_delete=models.CASCADE, related_name="boms")
+    # Set when the BOM was made in the Design department. Only the Design API changes those.
+    design_job = models.ForeignKey("design.DesignJob", null=True, blank=True, on_delete=models.PROTECT, related_name="boms")
+    drawing_revision = models.PositiveIntegerField(null=True, blank=True)
     title = models.CharField(max_length=200)
     status = models.CharField(max_length=24, choices=STATUS_CHOICES, default=STATUS_DRAFT, db_index=True)
     notes = models.TextField(blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    sent_back_reason = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     approved_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
@@ -214,6 +222,10 @@ class BOMLine(models.Model):
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="bom_lines")
     qty_per_unit = models.DecimalField(max_digits=14, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))])
     unit = models.ForeignKey(Unit, on_delete=models.PROTECT, related_name="+")
+    # qty_per_unit already includes this wastage; it is kept so the line can be recalculated.
+    wastage_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
+    base_qty = models.DecimalField(max_digits=14, decimal_places=3, default=Decimal("0.000"))
+    coated = models.BooleanField(default=False)
     operation_step = models.CharField(max_length=64, default="Cutting")
     notes = models.CharField(max_length=200, blank=True)
     is_demo = models.BooleanField(default=True, db_index=True)
@@ -225,6 +237,19 @@ class BOMLine(models.Model):
         from django.core.exceptions import ValidationError as DjangoValidationError
         if self.item_id and self.unit_id and self.item.unit_id != self.unit_id:
             raise DjangoValidationError(f"BOM line unit ({self.unit.code}) must match item unit ({self.item.unit.code}).")
+
+
+class BOMPiece(models.Model):
+    """One cut size on a pipe or sheet line: 2 pieces of 1000 mm, 1 piece of 1000 x 600 mm."""
+
+    line = models.ForeignKey(BOMLine, on_delete=models.CASCADE, related_name="pieces")
+    label = models.CharField(max_length=80, blank=True)
+    length_mm = models.DecimalField(max_digits=9, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+    width_mm = models.DecimalField(max_digits=9, decimal_places=2, default=0, validators=[MinValueValidator(Decimal("0"))])
+    count = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
+
+    class Meta:
+        ordering = ["id"]
 
 
 class BOMOperation(models.Model):

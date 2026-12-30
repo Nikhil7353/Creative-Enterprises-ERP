@@ -1,7 +1,7 @@
 from django.contrib.auth.models import Group, User
 from rest_framework import permissions
 
-from .models import ROLE_OWNER
+from .models import ROLE_DESIGN, ROLE_OWNER
 
 
 def get_user_roles(user) -> list[str]:
@@ -31,6 +31,11 @@ def user_has_any_role(user, allowed_roles: list[str] | tuple[str, ...]) -> bool:
     return bool(user_roles.intersection(allowed_roles))
 
 
+def is_design_only(user) -> bool:
+    """A designer with no other role. They never see prices, payments or customer contacts."""
+    return set(get_user_roles(user)) == {ROLE_DESIGN}
+
+
 def get_users_for_role(role_name: str):
     group = Group.objects.filter(name=role_name).first()
     if not group:
@@ -43,7 +48,8 @@ class RoleRequiredPermission(permissions.BasePermission):
     Checks `allowed_roles` on the view or method-specific `role_map` on the view.
     Owner and superuser always have access unless `strict_roles = True`.
     Read-only methods (GET, HEAD, OPTIONS) are allowed to any authenticated ERP user
-    unless `read_roles` is explicitly set.
+    unless `read_roles` is explicitly set. The exception is a design-only user: many of those
+    pages carry prices, so designers read only the Design module's own API.
     """
 
     message = "Your active ERP role is not authorized to perform this action."
@@ -55,7 +61,7 @@ class RoleRequiredPermission(permissions.BasePermission):
         if request.method in permissions.SAFE_METHODS:
             read_roles = getattr(view, "read_roles", None)
             if read_roles is None:
-                return True
+                return not is_design_only(request.user)
             return user_has_any_role(request.user, read_roles)
 
         action = getattr(view, "action", None)

@@ -11,6 +11,8 @@ from core.permissions import RoleRequiredPermission, get_users_for_role, user_ha
 from core.services import log_audit, notify_user
 from masters.models import Item, Unit
 from projects.models import Project
+from design.services import link_order
+
 from .models import BOM, BOMLine, BOMOperation, Quotation, SalesOrder
 from .quotation_document import quotation_document
 from .scoping import orders_for, quotations_for
@@ -362,6 +364,7 @@ class QuotationViewSet(viewsets.ModelViewSet):
                 project_id=order.project_id,
                 sales_order_id=order.id,
             )
+            link_order(order)
         return Response(SalesOrderDetailSerializer(order).data, status=status.HTTP_201_CREATED)
 
 
@@ -393,6 +396,12 @@ class BOMViewSet(viewsets.ModelViewSet):
         "add_operation": [ROLE_OWNER, ROLE_PRODUCTION],
     }
     filterset_fields = ["product", "sales_order", "status"]
+
+    def get_object(self):
+        bom = super().get_object()
+        if bom.design_job_id and self.request.method not in ("GET", "HEAD", "OPTIONS"):
+            raise ValidationError({"detail": f"{bom.bom_code} belongs to the Design department. Change it from its design job."})
+        return bom
 
     def perform_create(self, serializer):
         with transaction.atomic():

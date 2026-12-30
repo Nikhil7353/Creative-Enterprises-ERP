@@ -20,6 +20,7 @@ OwnerOnly = require_roles(ROLE_OWNER)
 ROLE_DESCRIPTIONS = {
     "Owner": "Full access, all approvals, user management",
     "Sales": "Leads, contacts, companies, follow-ups, quotations",
+    "Design": "Design jobs, drawings, bills of material",
     "Stores": "Stock receipts, issues, reservations, physical counts",
     "Purchase": "Shortages, purchase requests and orders, goods receipt",
     "Production": "BOMs, work orders, shop-floor progress",
@@ -39,15 +40,17 @@ def _name(user) -> str:
 class ApprovalsView(APIView):
     """Everything waiting for the Owner, oldest first, plus recent decisions.
 
-    Phase 1 covers quotations. Other approval types add their own list here.
+    Quotations are in `pending`; drawings and BOMs from the Design department are in `design`.
     """
 
     permission_classes = [OwnerOnly]
 
     def get(self, request):
+        from design.services import waiting_for_owner
         from sales.models import Quotation
         from sales.serializers import QuotationSerializer
 
+        design = waiting_for_owner()
         now = timezone.now()
         pending_qs = (
             Quotation.objects.filter(status=Quotation.STATUS_SUBMITTED)
@@ -112,8 +115,9 @@ class ApprovalsView(APIView):
         recent.sort(key=lambda r: r["decided_at"], reverse=True)
 
         return Response({
-            "counts": {"quotations": len(pending), "total": len(pending)},
+            "counts": {"quotations": len(pending), "design": len(design), "total": len(pending) + len(design)},
             "pending": pending,
+            "design": design,
             "recent": recent[:10],
         })
 
@@ -144,7 +148,10 @@ class ApprovalCountView(APIView):
         from sales.models import SalesPaymentCollection
 
         payments_pending = SalesPaymentCollection.objects.exclude(status=SalesPaymentCollection.STATUS_VERIFIED).count()
-        return Response({"total": n, "quotations": n, "indiamart_overdue": overdue, "payments_pending": payments_pending})
+        from design.services import waiting_count
+
+        design = waiting_count()
+        return Response({"total": n + design, "quotations": n, "design": design, "indiamart_overdue": overdue, "payments_pending": payments_pending})
 
 
 # ---------------------------------------------------------------- users & roles

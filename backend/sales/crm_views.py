@@ -18,6 +18,8 @@ from core.services import log_audit
 from finance.models import Invoice, Payment
 from finance.serializers import InvoiceSerializer, PaymentSerializer
 from masters.models import Customer, Product
+from design.services import lead_stage_changed, set_hold
+
 from .crm_serializers import (
     LeadSourceSerializer,
     FollowUpSerializer,
@@ -200,12 +202,15 @@ class LeadViewSet(viewsets.ModelViewSet):
                 },
                 is_demo=False,
             )
+            lead_stage_changed(lead, self.request.user, before="")
 
     def perform_destroy(self, instance):
         if instance.stage in CLOSED_STAGES and not sees_all_sales(self.request.user):
             raise ValidationError({"detail": f"A {instance.stage} lead is part of your sales history. Only the Owner can delete it."})
         entity_id, label, stage = instance.id, f"{instance.lead_code} — {instance.title}", instance.stage
         with transaction.atomic():
+            for job in instance.design_jobs.filter(on_hold=False).exclude(status__in=("Ready", "Not Needed")):
+                set_hold(job, self.request.user, True, f"Lead {instance.lead_code} was deleted.")
             instance.delete()
             log_audit(
                 actor=self.request.user, module="sales_crm", entity_type="Lead", entity_id=entity_id,
@@ -250,6 +255,7 @@ class LeadViewSet(viewsets.ModelViewSet):
             new_state=lead.stage,
             is_demo=False,
         )
+        lead_stage_changed(lead, self.request.user, before=prev_stage)
 
     @action(detail=True, methods=["post"])
     @transaction.atomic
@@ -296,6 +302,7 @@ class LeadViewSet(viewsets.ModelViewSet):
             reason=lost_reason,
             is_demo=False,
         )
+        lead_stage_changed(lead, request.user, before=old_stage)
         if deal_clean:
             apply_deal(lead, deal_clean, request.user)
         lead = self.get_queryset().get(pk=lead.pk)

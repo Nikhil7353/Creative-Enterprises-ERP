@@ -246,6 +246,32 @@ class Item(models.Model):
         on_delete=models.SET_NULL,
         related_name="preferred_items",
     )
+    # Shape and size, so a BOM can work out weight, painted area and whole pipes or sheets (design/calc.py).
+    FORM_CHOICES = [
+        ("count", "Counted (wheels, bolts)"),
+        ("square_pipe", "Square pipe"),
+        ("rect_pipe", "Rectangular pipe"),
+        ("round_pipe", "Round pipe"),
+        ("round_bar", "Round bar"),
+        ("square_bar", "Square bar"),
+        ("flat", "Flat"),
+        ("angle", "Angle"),
+        ("sheet", "Sheet"),
+        ("mesh", "Wire mesh"),
+        ("powder", "Powder coating"),
+    ]
+    form = models.CharField(max_length=16, choices=FORM_CHOICES, default="count")
+    grade = models.CharField(max_length=40, blank=True)
+    size_a_mm = models.DecimalField(max_digits=9, decimal_places=2, default=0, validators=[MinValueValidator(Decimal("0"))])
+    size_b_mm = models.DecimalField(max_digits=9, decimal_places=2, default=0, validators=[MinValueValidator(Decimal("0"))])
+    thickness_mm = models.DecimalField(max_digits=7, decimal_places=2, default=0, validators=[MinValueValidator(Decimal("0"))])
+    density_kg_m3 = models.DecimalField(max_digits=8, decimal_places=2, default=7850, validators=[MinValueValidator(Decimal("0"))])
+    # kg per metre (or per m2 for sheet and mesh) from the supplier's chart. 0 = worked out from the size.
+    chart_weight = models.DecimalField(max_digits=10, decimal_places=4, default=0, validators=[MinValueValidator(Decimal("0"))])
+    stock_length_mm = models.DecimalField(max_digits=9, decimal_places=2, default=0, validators=[MinValueValidator(Decimal("0"))])
+    stock_width_mm = models.DecimalField(max_digits=9, decimal_places=2, default=0, validators=[MinValueValidator(Decimal("0"))])
+    coat_microns = models.DecimalField(max_digits=7, decimal_places=2, default=0, validators=[MinValueValidator(Decimal("0"))])
+    wastage_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0, validators=[MinValueValidator(Decimal("0"))])
     min_stock = models.DecimalField(
         max_digits=14,
         decimal_places=3,

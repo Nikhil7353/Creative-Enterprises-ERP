@@ -25,6 +25,8 @@ import { AdminApprovalsPage } from './modules/admin/AdminApprovalsPage';
 import { AdminUsersPage } from './modules/admin/AdminUsersPage';
 import { AdminIndiaMartPage } from './modules/admin/AdminIndiaMartPage';
 import { AdminReceivablesPage } from './modules/admin/AdminReceivablesPage';
+import { DesignJobPage } from './modules/design/DesignJobPage';
+import { DesignApprovalsPage, DesignBomPage, DesignDashboardPage, DesignDrawingsPage, DesignJobsPage } from './modules/design/pages';
 import { DepartmentComingSoonPage } from './modules/admin/DepartmentComingSoonPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -205,6 +207,56 @@ export default function App() {
                 element={
                   <RequireRole roles={['Sales', 'Owner']}>
                     <SalesQuotationsPage />
+                  </RequireRole>
+                }
+              />
+
+              {/* Design department. Sales opens a job from its lead, so the job page is open to Sales too. */}
+              <Route
+                path="design/dashboard"
+                element={
+                  <RequireRole roles={['Design']}>
+                    <DesignDashboardPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="design/jobs"
+                element={
+                  <RequireRole roles={['Design', 'Sales']}>
+                    <DesignJobsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="design/jobs/:id"
+                element={
+                  <RequireRole roles={['Design', 'Sales']}>
+                    <DesignJobPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="design/drawings"
+                element={
+                  <RequireRole roles={['Design', 'Sales']}>
+                    <DesignDrawingsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="design/approvals"
+                element={
+                  <RequireRole roles={['Design', 'Sales']}>
+                    <DesignApprovalsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="design/bom"
+                element={
+                  <RequireRole roles={['Design']}>
+                    <DesignBomPage />
                   </RequireRole>
                 }
               />

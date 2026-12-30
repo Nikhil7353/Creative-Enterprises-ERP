@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { Activity, ArrowRight, Bell, BellOff, CalendarClock, KeyRound, ListChecks, LogOut, Menu, Search, UserCheck, Users } from 'lucide-react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Activity, ArrowRight, Bell, BellOff, CalendarClock, ChevronRight, KeyRound, ListChecks, LogOut, Menu, Search, UserCheck, Users } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { api } from '../api/client';
-import { getDefaultRouteForUser, getNavItemsForUser, isOwner, isSalesUser } from '../config/rbac';
+import { getComingSoonItems, getDefaultRouteForUser, getNavGroupsForUser, getNavItemsForUser, isDesigner, isOwner, isSalesUser } from '../config/rbac';
+import type { NavGroup, NavItem } from '../config/rbac';
 import { useAuth } from '../context/AuthContext';
 import brandLogo from '../creative-enterprises-logo.svg';
 import { EntityAvatar } from './ui';
@@ -28,6 +29,7 @@ interface SearchResult {
 export function Layout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -75,16 +77,18 @@ export function Layout() {
   const [approvalCount, setApprovalCount] = useState(0);
   const [indiamartOverdue, setIndiamartOverdue] = useState(0);
   const [paymentsPending, setPaymentsPending] = useState(0);
+  const [designWaiting, setDesignWaiting] = useState(0);
   const ownerView = isOwner(user);
 
   const loadApprovalCount = () => {
     if (!ownerView) return;
     api
-      .get<{ total: number; indiamart_overdue?: number; payments_pending?: number }>('/admin/approvals/count/')
+      .get<{ total: number; indiamart_overdue?: number; payments_pending?: number; design?: number }>('/admin/approvals/count/')
       .then((res) => {
         setApprovalCount(res.total);
         setIndiamartOverdue(res.indiamart_overdue || 0);
         setPaymentsPending(res.payments_pending || 0);
+        setDesignWaiting(res.design || 0);
       })
       .catch(() => {});
   };
@@ -168,7 +172,9 @@ export function Layout() {
           { label: 'My activity', to: '/sales/logs', icon: Activity },
           { label: 'My tasks', to: '/sales/tasks?mine=1', icon: ListChecks },
         ]
-      : [{ label: 'My workspace', to: getDefaultRouteForUser(user), icon: Activity }];
+      : isDesigner(user)
+        ? [{ label: 'My design jobs', to: '/design/jobs', icon: ListChecks }]
+        : [{ label: 'My workspace', to: getDefaultRouteForUser(user), icon: Activity }];
 
   function goToNotification(n: NotificationItem) {
     setOpenNotif(null);
@@ -201,6 +207,54 @@ export function Layout() {
 
   const navItems = getNavItemsForUser(user);
   const sections = Array.from(new Set(navItems.map((n) => n.section || 'Workspace')));
+  const navGroups = getNavGroupsForUser(user);
+  const comingSoon = getComingSoonItems(user);
+
+  // One department is open at a time, and always the one whose page is on screen.
+  const currentGroup = navGroups.find((g) => pathname.startsWith(g.prefix))?.key;
+  const [openGroup, setOpenGroup] = useState<string | null>(currentGroup || null);
+  useEffect(() => {
+    if (currentGroup) setOpenGroup(currentGroup);
+  }, [currentGroup, pathname]);
+
+  function clickGroup(group: NavGroup) {
+    if (openGroup === group.key) {
+      setOpenGroup(null);
+      return;
+    }
+    setOpenGroup(group.key);
+    if (currentGroup !== group.key) navigate(group.home);
+  }
+
+  const badgeCounts: Record<NonNullable<NavItem['badge']>, { n: number; label: string }> = {
+    approvals: { n: approvalCount, label: 'waiting' },
+    payments: { n: paymentsPending, label: 'payments to verify' },
+    indiamart: { n: indiamartOverdue, label: 'not called in time' },
+    design: { n: designWaiting, label: 'designs waiting for you' },
+  };
+
+  function renderNavLink(item: NavItem, sub = false) {
+    const Icon = item.icon;
+    const badge = item.badge ? badgeCounts[item.badge] : null;
+    return (
+      <NavLink
+        key={item.to}
+        to={item.to}
+        end={item.end}
+        onClick={() => setSidebarOpen(false)}
+        className={({ isActive }) => `erp-nav-link ${sub ? 'sub' : ''} ${isActive ? 'active' : ''}`}
+      >
+        <Icon size={sub ? 15 : 17} />
+        <span>{item.label}</span>
+        {badge && badge.n > 0 && (
+          <span className="nav-count" aria-label={`${badge.n} ${badge.label}`}>
+            {badge.n > 99 ? '99+' : badge.n}
+          </span>
+        )}
+        {item.soon && <span className="nav-soon">Soon</span>}
+      </NavLink>
+    );
+  }
 
   return (
     <div className="erp-shell">
@@ -223,41 +277,35 @@ export function Layout() {
           {sections.map((section) => (
             <React.Fragment key={section}>
               <div className="erp-nav-section">{section}</div>
-              {navItems
-                .filter((item) => (item.section || 'Workspace') === section)
-                .map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <NavLink
-                      key={item.to}
-                      to={item.to}
-                      end={item.end}
-                      onClick={() => setSidebarOpen(false)}
-                      className={({ isActive }) => `erp-nav-link ${isActive ? 'active' : ''}`}
-                    >
-                      <Icon size={17} />
-                      <span>{item.label}</span>
-                      {item.badge === 'approvals' && approvalCount > 0 && (
-                        <span className="nav-count" aria-label={`${approvalCount} waiting`}>
-                          {approvalCount > 99 ? '99+' : approvalCount}
-                        </span>
-                      )}
-                      {item.badge === 'payments' && paymentsPending > 0 && (
-                        <span className="nav-count" aria-label={`${paymentsPending} payments to verify`}>
-                          {paymentsPending > 99 ? '99+' : paymentsPending}
-                        </span>
-                      )}
-                      {item.badge === 'indiamart' && indiamartOverdue > 0 && (
-                        <span className="nav-count" aria-label={`${indiamartOverdue} not called in time`}>
-                          {indiamartOverdue > 99 ? '99+' : indiamartOverdue}
-                        </span>
-                      )}
-                      {item.soon && <span className="nav-soon">Soon</span>}
-                    </NavLink>
-                  );
-                })}
+              {navItems.filter((item) => (item.section || 'Workspace') === section).map((item) => renderNavLink(item))}
             </React.Fragment>
           ))}
+          {navGroups.length > 0 && <div className="erp-nav-section">Departments</div>}
+          {navGroups.map((group) => {
+            const GroupIcon = group.icon;
+            const open = openGroup === group.key;
+            return (
+              <div key={group.key} className="erp-nav-dept">
+                <button
+                  type="button"
+                  className={`erp-nav-link erp-nav-parent ${open ? 'open' : ''} ${!open && currentGroup === group.key ? 'active' : ''}`}
+                  aria-expanded={open}
+                  aria-controls={`nav-${group.key}`}
+                  onClick={() => clickGroup(group)}
+                >
+                  <GroupIcon size={17} />
+                  <span>{group.label}</span>
+                  <ChevronRight size={15} className="erp-nav-chevron" aria-hidden="true" />
+                </button>
+                {open && (
+                  <div id={`nav-${group.key}`} className="erp-nav-sub">
+                    {group.items.map((item) => renderNavLink(item, true))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {comingSoon.map((item) => renderNavLink(item))}
         </nav>
 
         <footer className="sidebar-account">
@@ -295,7 +343,7 @@ export function Layout() {
                 type="search"
                 className="input"
                 style={{ paddingLeft: 32 }}
-                placeholder="Search leads, products, contacts, companies..."
+                placeholder={isDesigner(user) && !isSalesUser(user) ? 'Search design jobs, customers, materials...' : 'Search leads, products, contacts, companies...'}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onFocus={() => searchResults.length > 0 && setSearchOpen(true)}

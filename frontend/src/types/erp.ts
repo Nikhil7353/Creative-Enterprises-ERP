@@ -1,6 +1,9 @@
+import type { OwnerWaiting } from '../modules/design/types';
+
 export type RoleName =
   | 'Owner'
   | 'Sales'
+  | 'Design'
   | 'Stores'
   | 'Purchase'
   | 'Production'
@@ -663,8 +666,10 @@ export interface ApprovalDecision {
 }
 
 export interface ApprovalsResponse {
-  counts: { quotations: number; total: number };
+  counts: { quotations: number; design: number; total: number };
   pending: PendingApproval[];
+  /** Drawings and BOMs from the Design department. */
+  design: OwnerWaiting[];
   recent: ApprovalDecision[];
 }
 

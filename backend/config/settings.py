@@ -43,6 +43,7 @@ INSTALLED_APPS = [
     "masters",
     "projects",
     "sales",
+    "design",
     "inventory",
     "purchasing",
     "production",

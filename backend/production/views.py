@@ -11,6 +11,7 @@ from core.models import ROLE_OWNER, ROLE_PRODUCTION, get_effective_today
 from core.permissions import RoleRequiredPermission, get_users_for_role
 from core.services import log_audit
 from inventory.services import sync_material_alerts_for_work_order
+from design.services import order_block
 from sales.models import BOM, SalesOrder
 from .models import WorkOrder, WorkOrderOperation
 from .serializers import WorkOrderOperationSerializer, WorkOrderSerializer
@@ -37,6 +38,8 @@ class WorkOrderViewSet(viewsets.ModelViewSet):
         sales_order = SalesOrder.objects.filter(pk=request.data.get("sales_order")).first()
         if not sales_order:
             raise ValidationError({"sales_order": "Sales order not found."})
+        if reason := order_block(sales_order):
+            raise ValidationError({"sales_order": reason})
         bom_id = request.data.get("bom")
         if bom_id:
             bom = BOM.objects.filter(pk=bom_id).first()
@@ -112,6 +115,8 @@ class WorkOrderViewSet(viewsets.ModelViewSet):
         wo = self.get_object()
         if wo.bom.status != BOM.STATUS_APPROVED:
             raise ValidationError({"bom": "BOM must be Approved before releasing Work Order."})
+        if reason := order_block(wo.sales_order):
+            raise ValidationError({"sales_order": reason})
         if wo.status != WorkOrder.STATUS_PLANNED:
             raise ValidationError({"detail": f"Cannot release Work Order in {wo.status} state."})
         with transaction.atomic():

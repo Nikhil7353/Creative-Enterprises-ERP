@@ -9,6 +9,7 @@ KOLKATA_TZ = ZoneInfo("Asia/Kolkata")
 
 ROLE_OWNER = "Owner"
 ROLE_SALES = "Sales"
+ROLE_DESIGN = "Design"
 ROLE_STORES = "Stores"
 ROLE_PURCHASE = "Purchase"
 ROLE_PRODUCTION = "Production"
@@ -19,6 +20,7 @@ ROLE_FINANCE = "Finance"
 ALL_ROLES = [
     ROLE_OWNER,
     ROLE_SALES,
+    ROLE_DESIGN,
     ROLE_STORES,
     ROLE_PURCHASE,
     ROLE_PRODUCTION,
