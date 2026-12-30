@@ -25,6 +25,7 @@ import { AdminApprovalsPage } from './modules/admin/AdminApprovalsPage';
 import { AdminUsersPage } from './modules/admin/AdminUsersPage';
 import { AdminIndiaMartPage } from './modules/admin/AdminIndiaMartPage';
 import { AdminReceivablesPage } from './modules/admin/AdminReceivablesPage';
+import { DesignTasksPage } from './modules/design/DesignTasksPage';
 import { DesignJobPage } from './modules/design/DesignJobPage';
 import { DesignApprovalsPage, DesignBomPage, DesignDashboardPage, DesignDrawingsPage, DesignJobsPage } from './modules/design/pages';
 import { DepartmentComingSoonPage } from './modules/admin/DepartmentComingSoonPage';
@@ -233,6 +234,14 @@ export default function App() {
                 element={
                   <RequireRole roles={['Design', 'Sales']}>
                     <DesignJobPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="design/tasks"
+                element={
+                  <RequireRole roles={['Design']}>
+                    <DesignTasksPage />
                   </RequireRole>
                 }
               />

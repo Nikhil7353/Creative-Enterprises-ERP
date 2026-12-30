@@ -75,6 +75,7 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
 export const DESIGN_NAV_ITEMS: NavItem[] = [
   { to: '/design/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true, section: 'Design' },
   { to: '/design/jobs', label: 'Design Jobs', icon: ClipboardList, section: 'Design' },
+  { to: '/design/tasks', label: 'Tasks', icon: Kanban, section: 'Design' },
   { to: '/design/drawings', label: 'Drawings', icon: FileImage, section: 'Design' },
   { to: '/design/approvals', label: 'Approvals', icon: ClipboardCheck, section: 'Design', badge: 'design' },
   { to: '/design/bom', label: 'BOM & Materials', icon: Layers, section: 'Design' },
@@ -197,7 +198,7 @@ export function getComingSoonItems(user: UserSummary | null): NavItem[] {
 export const ROLE_DESCRIPTIONS: Record<RoleName | string, string> = {
   Owner: 'Executive Admin, Approvals & Operations Overview',
   Sales: 'Sales & Marketing CRM: Leads, Contacts, Domestic & Industrial Companies, Followups, Products, Activity Logs & Payments',
-  Design: 'Design jobs, drawings and their versions, approvals and bills of material',
+  Design: 'Design jobs, tasks, drawings and their versions, approvals and bills of material',
   Production: 'Shop-Floor Work Orders, Fabrication Operations & Material Consumption (Module scheduled next)',
   Stores: 'Raw Material Inventory, Issues, Reservations & Stock Adjustments (Module scheduled next)',
   Purchase: 'Material Shortages, Purchase Orders & Goods Receipts (Module scheduled next)',

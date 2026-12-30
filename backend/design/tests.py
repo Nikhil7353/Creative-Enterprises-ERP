@@ -401,6 +401,39 @@ class DesignFlowTests(APITestCase):
         self.assertEqual(self.d.post("/api/design/materials/", {"name": "bolt m8", "form": "count"}, format="json").status_code, 400)
         self.assertEqual(self.d.post("/api/design/materials/", {"name": "NaN", "form": "count", "wastage_percent": "nan"}, format="json").status_code, 400)
 
+    def test_tasks_who_sees_and_gives_them(self):
+        job, other = self.win(), make_user("two_t", ROLE_DESIGN)
+        o2 = client_for(other)
+        url = "/api/design/tasks/"
+        given = self.o.post(url, {"title": "Measure the site", "assignee": self.sachin.id, "job": job.id, "due_date": "2020-01-01"}, format="json")
+        self.assertEqual((given.status_code, given.data["task_key"], given.data["job_code"]), (201, "DT-001", job.job_code))
+        self.assertTrue(given.data["days_left"] < 0)
+        self.assertTrue(Notification.objects.filter(recipient=self.sachin, link_path=f"/design/tasks?task={given.data['id']}").exists())
+        own = self.d.post(url, {"title": "Clean up rack drawing", "assignee": other.id}, format="json").data
+        self.assertEqual(own["assignee"], self.sachin.id)
+        open_one = self.o.post(url, {"title": "Anyone"}, format="json").data
+        self.assertEqual([len(c.get(url).data["tasks"]) for c in (self.o, self.d, o2)], [3, 3, 1])
+        self.assertEqual([c.get(url).status_code for c in (self.v, self.p)], [403, 403])
+        self.assertEqual(o2.patch(f"{url}{own['id']}/", {"status": "Done"}, format="json").status_code, 404)
+        self.assertEqual(self.d.patch(f"{url}{own['id']}/", {"assignee": other.id}, format="json").status_code, 403)
+        self.assertEqual(self.d.delete(f"{url}{given.data['id']}/").status_code, 403)
+        self.assertEqual(self.d.delete(f"{url}{own['id']}/").status_code, 204)
+        self.assertEqual(o2.patch(f"{url}{open_one['id']}/", {"status": "In Progress"}, format="json").data["assignee"], other.id)
+        self.assertEqual(o2.post(url, {"title": "x", "job": job.id}, format="json").status_code, 400)  # not their job
+
+    def test_task_steps_comments_and_finishing(self):
+        url = f"/api/design/tasks/{self.o.post('/api/design/tasks/', {'title': 'BOM for rack', 'assignee': self.sachin.id}, format='json').data['id']}/"
+        steps = [{"id": "a", "text": "List pipes", "done": True}, {"text": "  "}, {"text": "List wheels"}]
+        self.assertEqual([(s["text"], s["done"]) for s in self.d.patch(url, {"checklist": steps}, format="json").data["checklist"]], [("List pipes", True), ("List wheels", False)])
+        self.assertEqual(self.d.post(url + "comments/", {"body": " "}, format="json").status_code, 400)
+        self.assertEqual(self.d.post(url + "comments/", {"body": "Need wheel size"}, format="json").data["comments"][0]["author_name"], self.sachin.get_full_name() or self.sachin.username)
+        done = self.d.patch(url, {"status": "Done"}, format="json").data
+        self.assertTrue(done["completed_at"])
+        self.assertEqual(Notification.objects.filter(recipient=self.owner, entity_type="DesignTask").count(), 2)
+        self.assertIsNone(self.o.patch(url, {"status": "To Do"}, format="json").data["completed_at"])
+        for bad in ({"title": ""}, {"status": "Nope"}, {"due_date": "soon"}, {"checklist": "x"}, {"assignee": self.vishal.id}):
+            self.assertEqual(self.o.patch(url, bad, format="json").status_code, 400, bad)
+
     def test_dashboard_counts(self):
         job = self.win()
         self.d.patch(f"/api/design/jobs/{job.id}/", {"due_date": "2020-01-01"}, format="json")

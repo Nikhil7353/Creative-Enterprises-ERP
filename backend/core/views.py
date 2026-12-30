@@ -288,6 +288,10 @@ class GlobalSearchView(APIView):
             # Nothing below is for designers: it leads to prices, customers and invoices.
             for item in Item.objects.filter(Q(code__icontains=q) | Q(name__icontains=q))[:5]:
                 results.append({"type": "Material", "label": f"{item.code} — {item.name}", "sub": item.get_form_display(), "link": "/design/bom?tab=materials"})
+            from design.tasks_api import tasks_for as design_tasks_for
+
+            for task in design_tasks_for(request.user).filter(Q(task_key__icontains=q) | Q(title__icontains=q))[:5]:
+                results.append({"type": "Task", "label": f"{task.task_key} — {task.title}", "sub": task.status, "link": f"/design/tasks?task={task.id}"})
             return Response({"results": results})
         is_sales_only = user_has_any_role(request.user, [ROLE_SALES]) and not user_has_any_role(request.user, [ROLE_OWNER])
 

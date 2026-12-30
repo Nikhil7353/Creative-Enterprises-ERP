@@ -169,3 +169,46 @@ class DesignFile(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+
+class DesignTask(models.Model):
+    """A designer's to-do: on a design job, or on its own (e.g. "Update the standard rack drawing")."""
+
+    STATUS_TODO = "To Do"
+    STATUS_IN_PROGRESS = "In Progress"
+    STATUS_IN_REVIEW = "In Review"
+    STATUS_DONE = "Done"
+    STATUS_CHOICES = [(s, s) for s in (STATUS_TODO, STATUS_IN_PROGRESS, STATUS_IN_REVIEW, STATUS_DONE)]
+    TYPE_CHOICES = [(t, t) for t in ("Drawing", "BOM", "Site Measurement", "Sample", "Other")]
+    PRIORITY_CHOICES = [(p, p) for p in ("Low", "Medium", "High", "Critical")]
+
+    task_key = models.CharField(max_length=24, unique=True)
+    title = models.CharField(max_length=220)
+    description = models.TextField(blank=True)
+    task_type = models.CharField(max_length=24, choices=TYPE_CHOICES, default="Drawing")
+    status = models.CharField(max_length=24, choices=STATUS_CHOICES, default=STATUS_TODO, db_index=True)
+    priority = models.CharField(max_length=16, choices=PRIORITY_CHOICES, default="Medium")
+    due_date = models.DateField(null=True, blank=True, db_index=True)
+    job = models.ForeignKey(DesignJob, null=True, blank=True, on_delete=models.SET_NULL, related_name="tasks")
+    assignee = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="design_tasks")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    checklist = models.JSONField(default=list, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.task_key} - {self.title}"
+
+
+class DesignTaskComment(models.Model):
+    task = models.ForeignKey(DesignTask, on_delete=models.CASCADE, related_name="comments")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    body = models.TextField()
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["created_at", "id"]

@@ -8,6 +8,7 @@ import { isOwner, isSalesUser } from '../../config/rbac';
 import { AdminHead, DataTable, EmptyState, ErrorBanner, LoadingState, MetricStrip, Modal, Panel, SegTabs, formatINR } from '../../components/ui';
 import { BomPill } from './BomEditor';
 import { DecisionDialog, customerAnswer, ownerDecision, type Decision } from './dialogs';
+import { DesignTasksPanel } from './DesignTasksPage';
 import { MaterialDialog } from './MaterialDialog';
 import { DueText, FileList, JOB_STATUS, JobPill, Pill, REVISION_STATUS, errorText, qty, shortDate, waitingText } from './shared';
 import type { BomRow, CustomerWaiting, DesignFile, JobRow, JobStatus, Material, MaterialsResponse, OwnerWaiting, RevisionStatus } from './types';
@@ -92,9 +93,12 @@ export function DesignDashboardPage() {
             ]}
           />
           <div className="ad-cols">
-            <Panel title={owner ? 'With the designer' : 'Your work now'} icon={ClipboardList} count={data.to_do_total} link={{ to: '/design/jobs', label: 'All jobs' }} flush>
-              {data.to_do.length ? <ul className="ad-list">{data.to_do.map((j) => <JobLine key={j.id} job={j} />)}</ul> : <p className="ad-empty"><CheckCircle2 size={16} /> Nothing to do. A new job appears when Sales wins an order.</p>}
-            </Panel>
+            <div className="ad-page">
+              <Panel title={owner ? 'With the designer' : 'Your work now'} icon={ClipboardList} count={data.to_do_total} link={{ to: '/design/jobs', label: 'All jobs' }} flush>
+                {data.to_do.length ? <ul className="ad-list">{data.to_do.map((j) => <JobLine key={j.id} job={j} />)}</ul> : <p className="ad-empty"><CheckCircle2 size={16} /> Nothing to do. A new job appears when Sales wins an order.</p>}
+              </Panel>
+              <DesignTasksPanel />
+            </div>
             <div className="ad-page">
               <Panel title="Waiting for others" icon={Clock} flush>
                 {data.waiting.length ? <ul className="ad-list">{data.waiting.map((j) => <JobLine key={j.id} job={j} />)}</ul> : <p className="ad-empty"><CheckCircle2 size={16} /> Nothing is waiting.</p>}

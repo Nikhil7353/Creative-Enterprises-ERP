@@ -1,6 +1,6 @@
 from django.urls import path, re_path
 
-from . import api
+from . import api, tasks_api
 
 urlpatterns = [
     path("dashboard/", api.DashboardView.as_view()),
@@ -17,6 +17,9 @@ urlpatterns = [
     path("files/<int:pk>/", api.FileView.as_view()),
     path("drawings/", api.DrawingsView.as_view()),
     re_path(r"^revisions/(?P<pk>\d+)/(?P<action>submit|take_back|approve|send_back|customer)/$", api.RevisionActionView.as_view()),
+    path("tasks/", tasks_api.TasksView.as_view()),
+    path("tasks/<int:pk>/", tasks_api.TaskView.as_view()),
+    path("tasks/<int:pk>/comments/", tasks_api.TaskCommentView.as_view()),
     path("approvals/", api.ApprovalsView.as_view()),
     path("materials/", api.MaterialsView.as_view()),
     path("materials/<int:pk>/", api.MaterialView.as_view()),

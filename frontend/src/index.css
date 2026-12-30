@@ -4039,6 +4039,11 @@ button.lead-call-btn, button.lead-contact-btn { padding: 0; font-family: inherit
 .dz-pick-list button:hover { border-color: #9cc7d4; background: #f2f9fb; }
 .dz-pick-list button span { font-size: 12.5px; color: #64748b; }
 
+/* Tasks */
+.dz-task-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.dz-task-job { align-items: center; margin: 12px 0; }
+.dz-task-text { margin: 6px 0 0; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* Lists */
 a.dz-row { grid-template-columns: minmax(0, 1fr) auto; text-decoration: none; }
 a.dz-row .ad-row-title, a.dz-row .ad-row-sub { display: block; }

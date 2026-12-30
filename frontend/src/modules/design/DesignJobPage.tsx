@@ -5,6 +5,7 @@ import { api } from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import { AdminHead, ErrorBanner, LoadingState, Panel, SegTabs, SelectDropdown } from '../../components/ui';
 import { BomEditor } from './BomEditor';
+import { DesignTasksPanel } from './DesignTasksPage';
 import { BriefDialog, DecisionDialog, UploadDialog, customerAnswer, ownerDecision, type Decision } from './dialogs';
 import { DueText, FileList, JobPill, Pill, REVISION_STATUS, announceChange, dateTime, errorText, qty } from './shared';
 import type { DesignFile, JobDetail, Revision } from './types';
@@ -156,6 +157,7 @@ export function DesignJobPage() {
             <Panel title="Photos and sketches" flush action={active && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDialog('reference')}><ImagePlus size={13} /> Add</button>}>
               {job.references.length ? <div className="ad-panel-body"><FileList files={job.references} onDelete={(f) => window.confirm(`Remove ${f.name}?`) && run(api.delete(`/design/files/${f.id}/`), 'File removed.')} /></div> : <p className="ad-empty">None added.</p>}
             </Panel>
+            {job.can.see_bom && <DesignTasksPanel job={job.id} />}
           </div>
         </div>
       )}
