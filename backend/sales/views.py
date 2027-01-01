@@ -1,5 +1,8 @@
 from decimal import Decimal
+from io import BytesIO
+
 from django.db import transaction
+from django.http import FileResponse
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -15,6 +18,7 @@ from design.services import link_order
 
 from .models import BOM, BOMLine, BOMOperation, Quotation, SalesOrder
 from .quotation_document import quotation_document
+from .quotation_pdf import PdfNotPossible, pdf_file_name, quotation_pdf
 from .scoping import orders_for, quotations_for
 from .serializers import BOMSerializer, QuotationSerializer, SalesOrderDetailSerializer, SalesOrderListSerializer
 
@@ -173,6 +177,16 @@ class QuotationViewSet(viewsets.ModelViewSet):
     def document(self, request, pk=None):
         """Everything the printable quotation shows. Scoped like the list: colleagues' quotes are 404."""
         return Response(quotation_document(self.get_object()))
+
+    @action(detail=True, methods=["get"], url_path="document/pdf")
+    def document_pdf(self, request, pk=None):
+        """The same quotation as a PDF file."""
+        doc = quotation_document(self.get_object())
+        try:
+            content = quotation_pdf(doc)
+        except PdfNotPossible as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
+        return FileResponse(BytesIO(content), as_attachment=True, filename=pdf_file_name(doc), content_type="application/pdf")
 
     @action(detail=True, methods=["post"])
     def submit(self, request, pk=None):

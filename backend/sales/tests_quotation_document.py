@@ -4,6 +4,7 @@ from rest_framework.test import APIClient, APITestCase
 from masters.models import Customer, Unit
 from projects.models import Project
 from sales.models import QuotationSettings
+from sales.quotation_pdf import amount_in_words, indian_amount
 
 
 class QuotationDocumentTests(APITestCase):
@@ -70,3 +71,29 @@ class QuotationDocumentTests(APITestCase):
         self.assertEqual(self.rep.patch(url, {"phone": "1"}, format="json").status_code, 403)
         self.assertEqual(self.owner.patch(url, {"phone": "020 1234"}, format="json").status_code, 200)
         self.assertEqual(QuotationSettings.load().phone, "020 1234")
+
+    def _pdf(self, client, qid):
+        return client.get(f"/api/sales/quotations/{qid}/document/pdf/")
+
+    def test_pdf_downloads_before_and_after_approval(self):
+        qid = self._create(title="Cabin <b> & frame").json()["id"]
+        for approve in (False, True):
+            if approve:
+                self.assertEqual(self.owner.post(f"/api/sales/quotations/{qid}/approve/", {}, format="json").status_code, 200)
+            res = self._pdf(self.rep, qid)
+            self.assertEqual((res.status_code, res["Content-Type"]), (200, "application/pdf"))
+            self.assertTrue(b"".join(res.streaming_content).startswith(b"%PDF"))
+            self.assertIn("Hp Pelzer Automotive Pvt Ltd.pdf", res["Content-Disposition"])
+
+    def test_colleague_cannot_download(self):
+        self.assertEqual(self._pdf(self.other, self._create().json()["id"]).status_code, 404)
+
+    def test_letters_the_pdf_cannot_show_are_explained(self):
+        res = self._pdf(self.rep, self._create(title="ट्रॉली").json()["id"])
+        self.assertEqual(res.status_code, 422)
+        self.assertIn("Press Print", res.json()["detail"])
+
+    def test_amounts_read_like_the_print_page(self):
+        self.assertEqual([indian_amount(x) for x in ("5", "1234.5", "107500", "12345678")], ["5", "1,234.50", "1,07,500", "1,23,45,678"])
+        self.assertEqual(amount_in_words("107500.50"), "One Lakh Seven Thousand Five Hundred and Fifty Paise Only")
+        self.assertEqual(amount_in_words("0"), "Zero Only")

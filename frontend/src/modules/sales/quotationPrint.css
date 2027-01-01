@@ -2,6 +2,11 @@
 .qp-message { padding: 40px; text-align: center; font-size: 15px; }
 .qp-bar { position: sticky; left: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; max-width: 210mm; margin: 0 auto 14px; font-weight: 500; font-size: 14px; }
 .qp-bar button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 10px; background: #066987; color: #fff; font: 600 14px/1 Inter, "Segoe UI", sans-serif; cursor: pointer; }
+.qp-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.qp-bar .qp-quiet { background: #fff; color: #066987; box-shadow: inset 0 0 0 1.5px #066987; }
+.qp-bar button:disabled { opacity: .65; cursor: default; }
+.qp-bar button:focus-visible { outline: 3px solid #7cc4da; outline-offset: 2px; }
+.qp-error { flex-basis: 100%; margin: 0; padding: 10px 12px; border-radius: 8px; background: #fdecec; color: #9b1c1c; }
 .qp-page { position: relative; box-sizing: border-box; width: 210mm; min-height: 296mm; margin: 0 auto 16px; padding: 14mm; background: #fff; box-shadow: 0 2px 14px rgb(15 34 54 / 14%); }
 .qp-page p { margin: 0; }
 .qp-frame { border: 2.5px solid #000; }

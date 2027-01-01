@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Printer } from 'lucide-react';
+import { Download, Printer } from 'lucide-react';
 import { api } from '../../api/client';
 import brandLogo from '../../creative-enterprises-logo.svg';
 import type { QuotationLetterhead } from './QuotationSettingsPanel';
 import { amountInWords } from './amountInWords';
+import { downloadQuotationPdf, quotationFileName } from './quotationPdf';
 import './quotationPrint.css';
 
 interface QuotationDocument {
+  id: number;
   quote_number: string;
   version: number;
   date: string;
@@ -35,11 +37,13 @@ const amount = (v: string) => {
 const day = (v: string | null) =>
   v ? new Date(v.length === 10 ? `${v}T12:00:00` : v).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' }).replace(/ /g, '-') : '-';
 
-/** The quotation in Creative Enterprises' own format. The browser's print dialog saves it as a PDF. */
+/** The quotation in Creative Enterprises' own format, to print or download. The server makes the PDF: sales/quotation_pdf.py. */
 export function QuotationPrintPage() {
   const { id } = useParams();
   const [doc, setDoc] = useState<QuotationDocument | null>(null);
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   useEffect(() => {
     api.get<QuotationDocument>(`/sales/quotations/${id}/document/`).then(setDoc)
@@ -50,12 +54,25 @@ export function QuotationPrintPage() {
     if (!doc) return;
     const before = document.title;
     // Browsers suggest the page title as the PDF's file name.
-    document.title = `Quotation ${doc.quote_number}${doc.version > 1 ? ` Rev ${doc.version}` : ''} ${doc.customer.name}`;
+    document.title = quotationFileName(doc.quote_number, doc.version, doc.customer.name);
     return () => { document.title = before; };
   }, [doc]);
 
   if (error) return <p className="qp-message" role="alert">{error}</p>;
   if (!doc) return <p className="qp-message">Loading quotation…</p>;
+
+  async function download() {
+    if (!doc) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      await downloadQuotationPdf(doc.id, quotationFileName(doc.quote_number, doc.version, doc.customer.name));
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Unable to make the PDF. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
 
   const h = doc.letterhead;
   const ready = doc.status === 'Approved' || doc.status === 'Accepted';
@@ -68,8 +85,12 @@ export function QuotationPrintPage() {
   return (
     <div className="qp-screen">
       <div className="qp-bar">
-        <span>{ready ? 'To save a PDF, press Print and choose “Save as PDF”.' : doc.status === 'Superseded' ? 'A newer revision replaced this quotation.' : 'Preview only: the Owner has not approved this quotation yet.'}</span>
-        <button type="button" onClick={() => window.print()}><Printer size={16} aria-hidden="true" /> Print / Save PDF</button>
+        <span>{ready ? 'Ready to send to the customer.' : doc.status === 'Superseded' ? 'A newer revision replaced this quotation.' : 'Preview only: the Owner has not approved this quotation yet.'}</span>
+        <div className="qp-actions">
+          <button type="button" className="qp-quiet" onClick={() => window.print()}><Printer size={16} aria-hidden="true" /> Print</button>
+          <button type="button" onClick={() => void download()} disabled={saving}><Download size={16} aria-hidden="true" /> {saving ? 'Making PDF…' : 'Download PDF'}</button>
+        </div>
+        {saveError && <p className="qp-error" role="alert">{saveError}</p>}
       </div>
 
       <section className="qp-page">
