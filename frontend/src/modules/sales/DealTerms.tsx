@@ -35,9 +35,13 @@ export interface DealState {
 
 export function initialDeal(lead: LeadItem): DealState {
   const s = lead.payment_summary;
+  const deal = num(s?.deal_value_inr ?? lead.deal_value_inr);
+  const asked = num(lead.advance_asked_inr);
+  // ₹6,490 of ₹15,500 is 41.87…%: opening it as a rounded % would quietly change the amount on the next save.
+  const exactPercent = !asked || round2((deal * num(lead.advance_percent)) / 100) === asked;
   return {
     dealValue: String(s?.deal_value_inr ?? lead.deal_value_inr ?? lead.estimated_value_inr ?? ''),
-    mode: 'percent',
+    mode: exactPercent ? 'percent' : 'amount',
     percent: lead.advance_percent ? String(Number(lead.advance_percent)) : '',
     asked: lead.advance_asked_inr ? String(Number(lead.advance_asked_inr)) : '',
     recvAmount: '',
@@ -134,7 +138,8 @@ export function DealTermsFields({ lead, value, onChange, errors, withReceived }:
             </div>
             {d.mode === 'percent' ? (
               <input id="deal-advance" className="input num" inputMode="decimal" value={d.percent} aria-invalid={Boolean(errors.advance)}
-                onChange={(e) => set({ percent: e.target.value })} placeholder="e.g. 30" />
+                // No advance is above 100%, so a bigger number is an amount in rupees.
+                onChange={(e) => set(num(e.target.value) > 100 ? { mode: 'amount', asked: e.target.value } : { percent: e.target.value })} placeholder="e.g. 30" />
             ) : (
               <input id="deal-advance" className="input num" inputMode="decimal" value={d.asked} aria-invalid={Boolean(errors.advance)}
                 onChange={(e) => set({ asked: e.target.value })} placeholder="e.g. 60000" />
@@ -199,7 +204,9 @@ export function DealTermsFields({ lead, value, onChange, errors, withReceived }:
         <div><dt>Received{already > 0 ? ' (incl. earlier)' : ''}</dt><dd className="num ok">{inr(already + recv)}</dd></div>
         <div className="deal-remaining"><dt>Remaining</dt><dd className="num">{inr(remaining)}</dd></div>
       </dl>
-      {withReceived && recv > 0 && <p className="muted deal-hint" style={{ margin: 0 }}>The payment is saved on the Payments page as “Pending Verification”.</p>}
+      {Object.keys(errors).length > 0
+        ? <p className="field-error" role="alert" style={{ margin: 0 }}>{recv > 0 ? 'The payment is not saved yet.' : 'Not saved yet.'} Fix the field marked in red, then save again.</p>
+        : withReceived && recv > 0 && <p className="muted deal-hint" style={{ margin: 0 }}>After you press Save, the Owner checks this payment against the bank.</p>}
     </fieldset>
   );
 }
@@ -237,7 +244,9 @@ export function DealSummaryCard({ lead, onUpdated }: { lead: LeadItem; onUpdated
           <div className="deal-bar-label">{Math.round(pct)}% received{num(s.advance_due_inr) > 0 ? ` · advance still due ${inr(num(s.advance_due_inr))}` : ''}</div>
         </>
       ) : (
-        <div className="muted" style={{ fontSize: 12.5 }}>No deal value yet. Add it when the price is agreed.</div>
+        <div className="muted" style={{ fontSize: 12.5 }}>
+          {received > 0 ? <><strong className="num ok">{inr(received)} received.</strong> Add the deal value to see what is still due.</> : 'No deal value yet. Add it when the price is agreed.'}
+        </div>
       )}
       {s && s.payments.length > 0 && (
         <ul className="deal-payments">
@@ -291,7 +300,8 @@ function DealUpdateModal({ lead, open, onClose, onSaved }: { lead: LeadItem; ope
   return (
     <Modal open={open} onClose={() => !saving && onClose()} title={`Deal & payments: ${lead.lead_code}`}>
       <form onSubmit={submit} style={{ display: 'grid', gap: 14 }}>
-        <DealTermsFields lead={lead} value={d} onChange={setD} errors={errors} withReceived={withReceived} />
+        <DealTermsFields lead={lead} value={d} errors={errors}
+          onChange={(next) => { setD(next); if (Object.keys(errors).length) setErrors(dealProblems(next, lead, withReceived)); }} withReceived={withReceived} />
         <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>Cancel</button>
           <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>

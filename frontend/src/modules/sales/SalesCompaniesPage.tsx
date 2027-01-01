@@ -302,8 +302,8 @@ export function SalesCompaniesPage() {
 
   const domesticCount = companies.filter((c) => c.company_type === 'Domestic').length;
   const industrialCount = companies.filter((c) => c.company_type === 'Industrial').length;
-  const totalBilled = companies.reduce((sum, c) => sum + money(c.total_billed_inr), 0);
-  const totalDue = companies.reduce((sum, c) => sum + Math.max(0, money(c.total_billed_inr) - money(c.total_paid_inr)), 0);
+  const totalOrders = companies.reduce((sum, c) => sum + money(c.order_value_inr), 0);
+  const totalDue = companies.reduce((sum, c) => sum + money(c.due_inr), 0);
 
   const filtered = companies.filter((c) => {
     if (typeTab !== 'ALL' && c.company_type !== typeTab) return false;
@@ -323,12 +323,13 @@ export function SalesCompaniesPage() {
   const activityLine = (c: CompanyItem) => `${plural(c.leads_count, 'lead')} · ${plural(c.contacts_count, 'contact')}`;
 
   function renderBilling(c: CompanyItem) {
-    const billed = money(c.total_billed_inr);
-    if (!billed) return <span className="lead-empty">Not billed yet</span>;
-    const due = Math.max(0, billed - money(c.total_paid_inr));
+    const orders = money(c.order_value_inr);
+    const received = money(c.received_inr);
+    if (!orders) return received ? <span className="company-paid num">{formatINRShort(received)} received</span> : <span className="lead-empty">No orders yet</span>;
+    const due = money(c.due_inr);
     return (
       <div className="company-billing num">
-        <strong title={formatINR(billed)}>{formatINRShort(billed)}</strong>
+        <strong title={formatINR(orders)}>{formatINRShort(orders)}</strong>
         {due > 0
           ? <span className="company-due" title={formatINR(due)}>{formatINRShort(due)} due</span>
           : <span className="company-paid">Fully paid</span>}
@@ -355,7 +356,7 @@ export function SalesCompaniesPage() {
             <span className="lead-summary">
               <strong>{companies.length === 1 ? '1 company' : `${companies.length} companies`}</strong>
               {' · '}{industrialCount} industrial · {domesticCount} domestic
-              {totalBilled > 0 && <>{' · '}{formatINRShort(totalBilled)} billed{totalDue > 0 && <>, {formatINRShort(totalDue)} due</>}</>}
+              {totalOrders > 0 && <>{' · '}{formatINRShort(totalOrders)} in orders{totalDue > 0 && <>, {formatINRShort(totalDue)} due</>}</>}
             </span>
           )
         }
@@ -492,7 +493,7 @@ export function SalesCompaniesPage() {
                   </div>
                 ),
               },
-              { key: 'billing', header: 'Billed', align: 'right', width: '12%', render: renderBilling },
+              { key: 'billing', header: 'Orders', align: 'right', width: '12%', render: renderBilling },
               {
                 key: 'actions',
                 header: '',
@@ -537,23 +538,27 @@ export function SalesCompaniesPage() {
 
             <div className="company-money">
               <div>
-                <div className="lead-detail-label">Billed</div>
-                <div className="company-money-value num">{formatINR(selected.total_billed_inr)}</div>
+                <div className="lead-detail-label">Order value</div>
+                <div className="company-money-value num">{formatINR(selected.order_value_inr)}</div>
               </div>
               <div>
-                <div className="lead-detail-label">Paid</div>
-                <div className="company-money-value num company-paid">{formatINR(selected.total_paid_inr)}</div>
+                <div className="lead-detail-label">Received</div>
+                <div className="company-money-value num company-paid">{formatINR(selected.received_inr)}</div>
               </div>
               <div>
-                <div className="lead-detail-label">Due</div>
-                <div className={`company-money-value num${money(selected.total_billed_inr) - money(selected.total_paid_inr) > 0 ? ' company-due' : ''}`}>
-                  {formatINR(Math.max(0, money(selected.total_billed_inr) - money(selected.total_paid_inr)))}
+                <div className="lead-detail-label">Still due</div>
+                <div className={`company-money-value num${money(selected.due_inr) > 0 ? ' company-due' : ''}`}>
+                  {formatINR(selected.due_inr)}
                 </div>
               </div>
               <div>
                 <div className="lead-detail-label">Credit limit</div>
                 <div className="company-money-value num">{money(selected.credit_limit_inr) ? formatINR(selected.credit_limit_inr) : 'Not set'}</div>
               </div>
+              {/* Otherwise order value minus received does not match what is due. */}
+              {money(selected.received_inr) + money(selected.due_inr) - money(selected.order_value_inr) > 0.5 && (
+                <p className="company-money-note">{formatINR(money(selected.received_inr) + money(selected.due_inr) - money(selected.order_value_inr))} was paid on a lead with no deal value. Add the deal value on that lead.</p>
+              )}
             </div>
 
             {(selected.phone || selected.email) && (
@@ -644,7 +649,7 @@ export function SalesCompaniesPage() {
                       </span>
                       <span className="contact-lead-side">
                         <span className={`lead-stage-chip stage-${STAGE_TONE[ld.stage]}`}>{ld.stage}</span>
-                        <strong className="num company-lead-value">{formatINRShort(ld.estimated_value_inr)}</strong>
+                        <strong className="num company-lead-value">{formatINRShort(ld.value_inr)}</strong>
                       </span>
                       <ChevronRight size={15} className="contact-lead-chevron" aria-hidden="true" />
                     </button>

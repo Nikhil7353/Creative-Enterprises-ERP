@@ -63,8 +63,9 @@ export interface CompanyItem {
   contacts_count: number;
   leads_count: number;
   orders_count: number;
-  total_billed_inr: string;
-  total_paid_inr: string;
+  order_value_inr: string;
+  received_inr: string;
+  due_inr: string;
 }
 
 export interface SalesContactItem {
@@ -146,6 +147,8 @@ export interface LeadItem {
   quantity: string;
   product_lines: LeadProductItem[];
   estimated_value_inr: string;
+  /** The agreed deal value, or the estimate until there is one. */
+  value_inr: string;
   source: string;
   stage: LeadStage;
   priority: 'Low' | 'Medium' | 'High' | 'Urgent';
@@ -340,6 +343,7 @@ export interface SalesPaymentsOverview {
   kpis: {
     total_invoiced_inr: string;
     total_invoice_paid_inr: string;
+    order_value_inr: string;
     open_receivables_inr: string;
     sales_collections_inr: string;
     invoices_count: number;

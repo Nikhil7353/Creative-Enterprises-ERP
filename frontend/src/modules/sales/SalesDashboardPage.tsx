@@ -474,7 +474,7 @@ export function SalesDashboardPage() {
                         <StatusBadge status={ld.stage} />
                       </span>
                     </span>
-                    <strong className="num dash-row-amount">{rupees(ld.estimated_value_inr)}</strong>
+                    <strong className="num dash-row-amount">{rupees(ld.value_inr)}</strong>
                   </Link>
                 ))}
               </div>

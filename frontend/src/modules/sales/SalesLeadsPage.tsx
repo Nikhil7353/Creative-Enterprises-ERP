@@ -862,7 +862,7 @@ export function SalesLeadsPage() {
   const overdueCount = baseForQuick.filter(isFollowupOverdue).length;
   const hotCount = baseForQuick.filter((ld) => isOpenLead(ld) && (ld.priority === 'High' || ld.priority === 'Urgent')).length;
   const openLeads = filtered.filter(isOpenLead);
-  const openValue = openLeads.reduce((sum, ld) => sum + Number(ld.estimated_value_inr || 0), 0);
+  const openValue = openLeads.reduce((sum, ld) => sum + Number(ld.value_inr || 0), 0);
 
   const filteredContacts = form.company
     ? contacts.filter((c) => String(c.company || '') === form.company)
@@ -1056,7 +1056,7 @@ export function SalesLeadsPage() {
         rightSlot={
           <>
             <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
-              {filtered.length} leads · {formatINRShort(filtered.reduce((a, b) => a + Number(b.estimated_value_inr || 0), 0))}
+              {filtered.length} leads · {formatINRShort(filtered.reduce((a, b) => a + Number(b.value_inr || 0), 0))}
             </span>
             <ViewToggle
               value={viewMode}
@@ -1076,7 +1076,7 @@ export function SalesLeadsPage() {
         <div className="kanban-grid lead-board">
           {STAGES.map((stage) => {
             const colLeads = filtered.filter((l) => l.stage === stage);
-            const colTotal = colLeads.reduce((acc, r) => acc + Number(r.estimated_value_inr || 0), 0);
+            const colTotal = colLeads.reduce((acc, r) => acc + Number(r.value_inr || 0), 0);
             const tone = STAGE_TONE[stage];
             // Won and Lost are results, not work: they fold into slim columns until opened.
             if (CLOSED_STAGES.includes(stage) && !openClosedColumns.includes(stage)) {
@@ -1146,7 +1146,7 @@ export function SalesLeadsPage() {
                           </div>
                         )}
                         <div className="lead-card-foot">
-                          <strong className="num" title={formatINR(ld.estimated_value_inr)}>{formatINRShort(ld.estimated_value_inr)}</strong>
+                          <strong className="num" title={formatINR(ld.value_inr)}>{formatINRShort(ld.value_inr)}</strong>
                           {isOwner && <OwnerInitials name={ld.assigned_to_name} />}
                           {renderCallButton(ld)}
                         </div>
@@ -1176,7 +1176,7 @@ export function SalesLeadsPage() {
               >
                 <div className="lead-mobile-head">
                   <span className="lead-card-title">{ld.title}</span>
-                  <strong className="num">{formatINR(ld.estimated_value_inr)}</strong>
+                  <strong className="num">{formatINR(ld.value_inr)}</strong>
                 </div>
                 <div className="lead-card-meta">
                   {[ld.company_display_name || 'Prospect', ld.contact_display_name].filter(Boolean).join(' · ')}
@@ -1293,7 +1293,7 @@ export function SalesLeadsPage() {
                 header: 'Value',
                 align: 'right' as const,
                 width: 112,
-                render: (ld) => <span className="lead-estimated-value num">{formatINR(ld.estimated_value_inr)}</span>,
+                render: (ld) => <span className="lead-estimated-value num">{formatINR(ld.value_inr)}</span>,
               },
               {
                 key: 'stage',
@@ -1527,7 +1527,7 @@ export function SalesLeadsPage() {
             <div className="lead-value-card">
               <div>
                 <div className="lead-section-label">Estimated value</div>
-                <div className="lead-value-amount num">{formatINR(selectedLead.estimated_value_inr)}</div>
+                <div className="lead-value-amount num">{formatINR(selectedLead.value_inr)}</div>
                 <div className="muted" style={{ fontSize: 12 }}>
                   {selectedLead.product_lines?.length > 1
                     ? `${selectedLead.product_lines.length} product lines`
@@ -2103,7 +2103,8 @@ export function SalesLeadsPage() {
           </div>
 
           {DEAL_STAGES.includes(stageNext) && stageDeal && stageModalLead && (
-            <DealTermsFields lead={stageModalLead} value={stageDeal} onChange={setStageDeal}
+            <DealTermsFields lead={stageModalLead} value={stageDeal}
+              onChange={(next) => { setStageDeal(next); if (Object.keys(stageDealErrors).length) setStageDealErrors(dealProblems(next, stageModalLead, stageNext === 'Won')); }}
               errors={stageDealErrors} withReceived={stageNext === 'Won'} />
           )}
 

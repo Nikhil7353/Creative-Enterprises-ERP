@@ -47,6 +47,7 @@ interface ReceivablesData {
   summary: {
     deal_value_inr: string;
     received_inr: string;
+    unlinked_inr: string;
     verified_inr: string;
     remaining_inr: string;
     advance_due_inr: string;
@@ -166,7 +167,7 @@ export function AdminReceivablesPage() {
           label="Receivables summary"
           items={[
             { label: 'Deal value', value: <Money value={s.deal_value_inr} />, sub: `${data?.deals.length || 0} deals` },
-            { label: 'Received', value: <Money value={s.received_inr} />, sub: <><Money value={s.verified_inr} /> verified</>, tone: 'good' },
+            { label: 'Received', value: <Money value={s.received_inr} />, sub: <><Money value={s.verified_inr} /> verified{Number(s.unlinked_inr) > 0 && <>, <Money value={s.unlinked_inr} /> without a lead</>}</>, tone: 'good' },
             {
               label: 'Still due',
               value: <Money value={s.remaining_inr} />,

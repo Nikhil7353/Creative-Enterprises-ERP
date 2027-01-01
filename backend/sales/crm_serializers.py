@@ -176,6 +176,7 @@ def document_data(document) -> dict:
 
 
 class LeadSerializer(serializers.ModelSerializer):
+    value_inr = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     company_display_name = serializers.SerializerMethodField()
     contact_display_name = serializers.SerializerMethodField()
     documents = serializers.SerializerMethodField()
@@ -224,6 +225,7 @@ class LeadSerializer(serializers.ModelSerializer):
             "quantity",
             "product_lines",
             "estimated_value_inr",
+            "value_inr",
             "source",
             "stage",
             "priority",
@@ -249,7 +251,7 @@ class LeadSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = [
-            "lead_code", "stage_changed_at", "deal_value_inr", "advance_percent", "advance_asked_inr",
+            "lead_code", "stage_changed_at", "value_inr", "deal_value_inr", "advance_percent", "advance_asked_inr",
             "created_at", "updated_at",
         ]
 

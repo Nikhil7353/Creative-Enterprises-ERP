@@ -4084,3 +4084,7 @@ a.dz-row .ad-row-title, a.dz-row .ad-row-sub { display: block; }
   .dz-cut-head > span:first-child { display: none; }
   .dz-cut + .dz-cut:not(.dz-cut-head) { padding-top: 6px; border-top: 1px dashed #e2e8f0; }
 }
+.pay-link { display: grid; gap: 10px; margin-top: 12px; padding: 14px; border: 1px solid #f3d19b; border-radius: 12px; background: #fff8ec; }
+.pay-link p { margin: 4px 0 0; font-size: 13px; color: #6b4a12; }
+.pay-link .btn { justify-self: start; min-height: 40px; }
+.company-money-note { grid-column: 1 / -1; margin: 0; padding-top: 8px; border-top: 1px solid #e2e8f0; font-size: 13px; color: #8a5a0b; }
