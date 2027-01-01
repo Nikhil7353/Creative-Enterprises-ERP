@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  BadgeCheck, CalendarClock, CheckCircle2, Clock3, CopyPlus, History, Pencil, Plus, Printer, Send, ThumbsUp, Trash2, Undo2, Users,
+  BadgeCheck, CalendarClock, CheckCircle2, Clock3, CopyPlus, Download, History, Pencil, Plus, Printer, Send, ThumbsUp, Trash2, Undo2, Users,
 } from 'lucide-react';
 import { ApiError, api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
@@ -12,6 +12,7 @@ import {
 import type { LeadItem, ProductItem, QuotationItem, UnitItem } from '../../types/erp';
 import { QuickProjectModal } from './QuickAddDialogs';
 import { QuotationSettingsPanel } from './QuotationSettingsPanel';
+import { downloadQuotationPdf, quotationFileName } from './quotationPdf';
 import { isOwner } from '../../config/rbac';
 import { QuotationDecisionDialog, announceApprovalsChanged, type QuoteDecision } from '../admin/QuotationDecisionDialog';
 import { amountInWords } from './amountInWords';
@@ -127,6 +128,7 @@ export function SalesQuotationsPage() {
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [savingPdf, setSavingPdf] = useState<number | null>(null);
   const [decision, setDecision] = useState<{ quote: Quotation; decision: QuoteDecision } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Quotation | null>(null);
   const [confirmRevise, setConfirmRevise] = useState<Quotation | null>(null);
@@ -392,6 +394,17 @@ export function SalesQuotationsPage() {
     }
   }
 
+  async function savePdf(quote: Quotation) {
+    setSavingPdf(quote.id);
+    try {
+      await downloadQuotationPdf(quote.id, quotationFileName(quote.quote_number, quote.version, quote.customer_name));
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Unable to make the PDF. Try again.');
+    } finally {
+      setSavingPdf(null);
+    }
+  }
+
   async function deleteQuote(quote: Quotation) {
     setBusyId(quote.id);
     try {
@@ -503,8 +516,13 @@ export function SalesQuotationsPage() {
     return (
       <div className={place === 'row' ? 'quote-actions' : 'quote-actions quote-drawer-actions'} onClick={(e) => e.stopPropagation()}>
         <a className="btn btn-secondary btn-sm" href={`/sales/quotations/${quote.id}/print`} target="_blank" rel="noreferrer">
-          <Printer size={13} /> {printable ? 'Print / PDF' : 'Preview'}
+          <Printer size={13} /> {printable ? 'Print' : 'Preview'}
         </a>
+        {printable && (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void savePdf(quote)} disabled={savingPdf !== null} aria-label={`Download PDF of ${ref(quote)}`}>
+            <Download size={13} /> {savingPdf === quote.id ? 'Making…' : 'PDF'}
+          </button>
+        )}
         {canEditDraft(quote) && (
           <>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => startEdit(quote)} disabled={busy}>
