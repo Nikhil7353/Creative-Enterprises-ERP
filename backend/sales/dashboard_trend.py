@@ -111,7 +111,7 @@ class SalesDashboardTrendView(APIView):
         if metric == "won":
             # Won revenue belongs to the day the deal closed. Older won leads without a close date fall
             # back to their last update.
-            won = qs.filter(stage=Lead.STAGE_WON).only("actual_close_date", "updated_at", "estimated_value_inr", "source")
+            won = qs.filter(stage=Lead.STAGE_WON).only("actual_close_date", "updated_at", "estimated_value_inr", "deal_value_inr", "source")
             won = won.filter(actual_close_date__range=(start, end)) | won.filter(
                 actual_close_date__isnull=True,
                 updated_at__date__range=(start - timedelta(days=1), end + timedelta(days=1)),
@@ -119,15 +119,15 @@ class SalesDashboardTrendView(APIView):
             for ld in won:
                 d = ld.actual_close_date or _local_date(ld.updated_at)
                 if start <= d <= end:
-                    rows.append((d, float(ld.estimated_value_inr or 0), ld.source))
+                    rows.append((d, float(ld.value_inr or 0), ld.source))
         else:
             created = qs.filter(
                 created_at__date__range=(start - timedelta(days=1), end + timedelta(days=1))
-            ).only("created_at", "estimated_value_inr", "source")
+            ).only("created_at", "estimated_value_inr", "deal_value_inr", "source")
             for ld in created:
                 d = _local_date(ld.created_at)
                 if start <= d <= end:
-                    rows.append((d, float(ld.estimated_value_inr or 0), ld.source))
+                    rows.append((d, float(ld.value_inr or 0), ld.source))
         return rows
 
     @staticmethod

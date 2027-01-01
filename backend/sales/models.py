@@ -3,6 +3,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator, MinValueValidator
 from django.db import models
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from core.models import get_effective_today
@@ -313,6 +314,10 @@ class SalesContact(models.Model):
         return f"{self.full_name} ({comp})"
 
 
+# A lead's value in totals; the same rule as Lead.value_inr.
+LEAD_VALUE = Coalesce("deal_value_inr", "estimated_value_inr")
+
+
 class Lead(models.Model):
     """Sales pipeline lead tracked by a salesman from enquiry to Won/Lost."""
 
@@ -449,6 +454,11 @@ class Lead(models.Model):
 
     class Meta:
         ordering = ["-updated_at", "-id"]
+
+    @property
+    def value_inr(self) -> Decimal:
+        """The agreed deal value once there is one, otherwise the first estimate."""
+        return self.estimated_value_inr if self.deal_value_inr is None else self.deal_value_inr
 
     def __str__(self) -> str:
         return f"{self.lead_code} - {self.title} ({self.stage})"

@@ -22,7 +22,7 @@ export function FollowupLeadDetails({ lead, contact, onUpdate, onOpenLead, showO
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const contactName = contact?.full_name || lead.contact_display_name || lead.contact_name || '';
-  const value = Number(lead.estimated_value_inr || 0);
+  const value = Number(lead.value_inr || 0);
   const products = lead.product_lines?.length
     ? lead.product_lines.map((p) => ({ key: p.id, name: p.custom_name || p.product_name, qty: p.quantity }))
     : lead.product_name ? [{ key: 0, name: lead.product_name, qty: lead.quantity }] : [];
@@ -47,7 +47,7 @@ export function FollowupLeadDetails({ lead, contact, onUpdate, onOpenLead, showO
   const facts = ([
     ['Company', lead.company_display_name],
     ['Contact', contactName],
-    ['Value', value > 0 ? formatINR(lead.estimated_value_inr) : ''],
+    ['Value', value > 0 ? formatINR(lead.value_inr) : ''],
     ['Source', lead.source],
     ['Pipeline', lead.pipeline],
     ['Expected close', formatDate(lead.expected_close_date)],

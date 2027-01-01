@@ -26,8 +26,9 @@ class CustomerSerializer(serializers.ModelSerializer):
     contacts_count = serializers.SerializerMethodField()
     leads_count = serializers.SerializerMethodField()
     orders_count = serializers.SerializerMethodField()
-    total_billed_inr = serializers.SerializerMethodField()
-    total_paid_inr = serializers.SerializerMethodField()
+    order_value_inr = serializers.SerializerMethodField()
+    received_inr = serializers.SerializerMethodField()
+    due_inr = serializers.SerializerMethodField()
 
     class Meta:
         model = Customer
@@ -57,8 +58,9 @@ class CustomerSerializer(serializers.ModelSerializer):
             "contacts_count",
             "leads_count",
             "orders_count",
-            "total_billed_inr",
-            "total_paid_inr",
+            "order_value_inr",
+            "received_inr",
+            "due_inr",
         ]
 
     def get_assigned_to_name(self, obj):
@@ -75,21 +77,22 @@ class CustomerSerializer(serializers.ModelSerializer):
     def get_orders_count(self, obj):
         return obj.sales_orders.count() if hasattr(obj, "sales_orders") else 0
 
-    def get_total_billed_inr(self, obj):
-        from decimal import Decimal
-        from django.db.models import Sum
-        from finance.models import Invoice
+    def _money(self, obj, key) -> str:
+        # Worked out once for the whole list, not once per company.
+        if "company_money" not in self.context:
+            from sales.money import visible_money
 
-        total = Invoice.objects.filter(sales_order__customer=obj).aggregate(s=Sum("total_amount_inr"))["s"]
-        return str((total or Decimal("0.00")).quantize(Decimal("0.01")))
+            self.context["company_money"] = visible_money(self.context["request"].user)
+        return f"{self.context['company_money'].get(obj.pk, {}).get(key, 0):.2f}"
 
-    def get_total_paid_inr(self, obj):
-        from decimal import Decimal
-        from django.db.models import Sum
-        from finance.models import Invoice
+    def get_order_value_inr(self, obj):
+        return self._money(obj, "value")
 
-        total = Invoice.objects.filter(sales_order__customer=obj).aggregate(s=Sum("paid_amount_inr"))["s"]
-        return str((total or Decimal("0.00")).quantize(Decimal("0.01")))
+    def get_received_inr(self, obj):
+        return self._money(obj, "received")
+
+    def get_due_inr(self, obj):
+        return self._money(obj, "due")
 
 
 class VendorSerializer(serializers.ModelSerializer):

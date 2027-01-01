@@ -27,10 +27,11 @@ from .crm_serializers import (
     SalesTaskCommentSerializer,
     SalesTaskSerializer,
 )
-from .models import FollowUp, Lead, LeadSource, SalesContact, SalesPaymentCollection, SalesTask, SalesTaskComment
+from .models import LEAD_VALUE, FollowUp, Lead, LeadSource, SalesContact, SalesPaymentCollection, SalesTask, SalesTaskComment
 from .deal_terms import apply_deal, validate_deal
 from .lead_documents import add_documents, document_response, remove_document, uploaded_files
 from .followup_rules import CALL_LIMIT, CLOSED_STAGES, calls_since_progress, refresh_next_followup
+from .money import money_by_company, total_of
 from .scoping import (
     activity_for,
     collections_for,
@@ -608,6 +609,27 @@ class SalesPaymentCollectionViewSet(viewsets.ModelViewSet):
                 is_demo=False,
             )
 
+    @action(detail=True, methods=["post"])
+    @transaction.atomic
+    def link_lead(self, request, pk=None):
+        """Names the lead on a payment that was saved without one, so the lead shows it as paid."""
+        payment = self.get_queryset().get(pk=self.get_object().pk)
+        if payment.lead_id:
+            raise ValidationError({"lead": f"This payment is already on {payment.lead.lead_code}."})
+        lead = request.data.get("lead")
+        if not lead:
+            raise ValidationError({"lead": "Pick the lead."})
+        serializer = self.get_serializer(payment, data={"lead": lead}, partial=True)
+        serializer.is_valid(raise_exception=True)
+        payment = serializer.save()
+        log_audit(
+            actor=request.user, module="sales_crm", entity_type="Lead", entity_id=payment.lead_id,
+            entity_label=f"{payment.lead.lead_code} — {payment.lead.title}", action="RECORD_PAYMENT_COLLECTION",
+            new_state=f"₹{payment.amount_inr:,.2f} via {payment.method} · {payment.collection_number}",
+            reason=payment.reference_no, is_demo=False,
+        )
+        return Response(serializer.data)
+
     @action(detail=False, methods=["get"])
     def overview(self, request):
         invoices = invoices_for(request.user, Invoice.objects.select_related(
@@ -624,14 +646,15 @@ class SalesPaymentCollectionViewSet(viewsets.ModelViewSet):
         )
         total_billed = inv_totals["billed"] or Decimal("0.00")
         total_invoice_paid = inv_totals["paid"] or Decimal("0.00")
-        open_receivables = max(Decimal("0.00"), total_billed - total_invoice_paid)
+        money = money_by_company(leads_for(request.user, Lead.objects.all()), collections, invoices)
         sales_collected = collections.aggregate(s=Sum("amount_inr"))["s"] or Decimal("0.00")
 
         return Response({
             "kpis": {
                 "total_invoiced_inr": str(total_billed.quantize(Decimal("0.01"))),
                 "total_invoice_paid_inr": str(total_invoice_paid.quantize(Decimal("0.01"))),
-                "open_receivables_inr": str(open_receivables.quantize(Decimal("0.01"))),
+                "order_value_inr": str(total_of(money, "value")),
+                "open_receivables_inr": str(total_of(money, "due")),
                 "sales_collections_inr": str(sales_collected.quantize(Decimal("0.01"))),
                 "invoices_count": invoices.count(),
                 "collections_count": collections.count(),
@@ -824,7 +847,12 @@ class SalesDashboardView(APIView):
             invoices_qs = invoices_qs.filter(sales_order__customer_id=company_filter)
         if assigned_to_filter:
             followups_qs = followups_qs.filter(assigned_to_id=assigned_to_filter)
-            collections_qs = collections_qs.filter(recorded_by_id=assigned_to_filter)
+            # A payment belongs to the person who has the lead, even when the Owner typed it in.
+            collections_qs = collections_qs.filter(
+                Q(lead__assigned_to_id=assigned_to_filter) | Q(lead__isnull=True, recorded_by_id=assigned_to_filter)
+            )
+            invoices_qs = invoices_qs.filter(sales_order__source_quotation__lead__assigned_to_id=assigned_to_filter)
+        all_collections_qs = collections_qs  # what is still due does not depend on the period
         if d_from:
             collections_qs = collections_qs.filter(payment_date__gte=d_from)
         if d_to:
@@ -849,10 +877,10 @@ class SalesDashboardView(APIView):
         lost_leads_qs = _closed_in_period(base_leads_qs.filter(stage=Lead.STAGE_LOST))
 
         total_count = leads_qs.count()
-        total_val = leads_qs.aggregate(s=Sum("estimated_value_inr"))["s"] or Decimal("0.00")
-        pipeline_val = open_leads_qs.aggregate(s=Sum("estimated_value_inr"))["s"] or Decimal("0.00")
-        won_val = won_leads_qs.aggregate(s=Sum("estimated_value_inr"))["s"] or Decimal("0.00")
-        lost_val = lost_leads_qs.aggregate(s=Sum("estimated_value_inr"))["s"] or Decimal("0.00")
+        total_val = leads_qs.aggregate(s=Sum(LEAD_VALUE))["s"] or Decimal("0.00")
+        pipeline_val = open_leads_qs.aggregate(s=Sum(LEAD_VALUE))["s"] or Decimal("0.00")
+        won_val = won_leads_qs.aggregate(s=Sum(LEAD_VALUE))["s"] or Decimal("0.00")
+        lost_val = lost_leads_qs.aggregate(s=Sum(LEAD_VALUE))["s"] or Decimal("0.00")
 
         def _pct(part: int, whole: int) -> int:
             return round((part / whole) * 100) if whole > 0 else 0
@@ -868,10 +896,7 @@ class SalesDashboardView(APIView):
         overdue_fu = pending_fu.filter(due_date__lt=today)
         due_today_fu = pending_fu.filter(due_date=today)
 
-        inv_totals = invoices_qs.aggregate(billed=Sum("total_amount_inr"), paid=Sum("paid_amount_inr"))
-        total_billed = inv_totals["billed"] or Decimal("0.00")
-        total_paid = inv_totals["paid"] or Decimal("0.00")
-        open_receivables = max(Decimal("0.00"), total_billed - total_paid)
+        open_receivables = total_of(money_by_company(base_leads_qs, all_collections_qs, invoices_qs), "due")
         collected_sales = collections_qs.aggregate(s=Sum("amount_inr"))["s"] or Decimal("0.00")
 
         stage_breakdown = []
@@ -881,7 +906,7 @@ class SalesDashboardView(APIView):
                 else lost_leads_qs if stage_val == Lead.STAGE_LOST
                 else leads_qs.filter(stage=stage_val)
             )
-            val = s_qs.aggregate(s=Sum("estimated_value_inr"))["s"] or Decimal("0.00")
+            val = s_qs.aggregate(s=Sum(LEAD_VALUE))["s"] or Decimal("0.00")
             stage_breakdown.append({
                 "stage": stage_val,
                 "label": stage_label,
@@ -895,9 +920,9 @@ class SalesDashboardView(APIView):
             src_label = src_val
             src_qs = leads_qs.filter(source=src_val)
             if src_qs.exists():
-                s_val = src_qs.aggregate(s=Sum("estimated_value_inr"))["s"] or Decimal("0.00")
+                s_val = src_qs.aggregate(s=Sum(LEAD_VALUE))["s"] or Decimal("0.00")
                 w_qs = src_qs.filter(stage=Lead.STAGE_WON)
-                w_val = w_qs.aggregate(s=Sum("estimated_value_inr"))["s"] or Decimal("0.00")
+                w_val = w_qs.aggregate(s=Sum(LEAD_VALUE))["s"] or Decimal("0.00")
                 source_breakdown.append({
                     "source": src_val,
                     "label": src_label,
@@ -938,7 +963,7 @@ class SalesDashboardView(APIView):
             ld_day = timezone.localtime(ld.created_at).date() if timezone.is_aware(ld.created_at) else ld.created_at.date()
             if ld_day in daily_buckets:
                 b = daily_buckets[ld_day]
-                amt = float(ld.estimated_value_inr or 0)
+                amt = float(ld.value_inr or 0)
                 b["lead_count"] += 1
                 b["lead_amount"] = round(b["lead_amount"] + amt, 2)
                 if ld.stage == Lead.STAGE_WON:
@@ -963,7 +988,7 @@ class SalesDashboardView(APIView):
                 }
             rec = sp_map[uid]
             rec["total_leads"] += 1
-            amt = float(ld.estimated_value_inr or 0)
+            amt = float(ld.value_inr or 0)
             if ld.stage == Lead.STAGE_WON:
                 rec["won_count"] += 1
                 rec["won_amount"] = round(rec["won_amount"] + amt, 2)
@@ -1060,7 +1085,7 @@ class SalesDashboardView(APIView):
             for b in aging_buckets:
                 if b["min_d"] <= age_days <= b["max_d"]:
                     b["count"] += 1
-                    b["value_inr"] = round(b["value_inr"] + float(ld.estimated_value_inr or 0), 2)
+                    b["value_inr"] = round(b["value_inr"] + float(ld.value_inr or 0), 2)
                     break
         open_leads_aging = [
             {"bucket": b["bucket"], "count": b["count"], "value_inr": str(Decimal(str(b["value_inr"])).quantize(Decimal("0.01")))}
@@ -1072,7 +1097,7 @@ class SalesDashboardView(APIView):
             rsn = (ld.lost_reason or "").strip() or "Reason not specified"
             row = lost_map.setdefault(rsn, {"reason": rsn, "count": 0, "value_inr": Decimal("0.00")})
             row["count"] += 1
-            row["value_inr"] += ld.estimated_value_inr or Decimal("0.00")
+            row["value_inr"] += ld.value_inr or Decimal("0.00")
         lost_reasons = [
             {"reason": r["reason"], "count": r["count"], "value_inr": str(r["value_inr"].quantize(Decimal("0.01")))}
             for r in sorted(lost_map.values(), key=lambda x: (-x["count"], -x["value_inr"]))
@@ -1080,7 +1105,7 @@ class SalesDashboardView(APIView):
 
         prod_map = {}
         for ld in leads_qs:
-            val = ld.estimated_value_inr or Decimal("0.00")
+            val = ld.value_inr or Decimal("0.00")
             lines = [(line.product, line.quantity) for line in ld.product_lines.all()]
             if not lines and ld.product_id:
                 lines = [(ld.product, ld.quantity)]
@@ -1162,7 +1187,7 @@ class SalesDashboardView(APIView):
                 },
             )
             row["total"] += 1
-            val = ld.estimated_value_inr or Decimal("0.00")
+            val = ld.value_inr or Decimal("0.00")
             if ld.stage == Lead.STAGE_WON:
                 row["won"] += 1
                 row["won_value_inr"] += val
@@ -1186,8 +1211,8 @@ class SalesDashboardView(APIView):
             w_sq = sq.filter(stage=Lead.STAGE_WON)
             o_sq = sq.exclude(stage__in=[Lead.STAGE_WON, Lead.STAGE_LOST])
             l_sq = sq.filter(stage=Lead.STAGE_LOST)
-            w_val = w_sq.aggregate(s=Sum("estimated_value_inr"))["s"] or Decimal("0.00")
-            p_val = o_sq.aggregate(s=Sum("estimated_value_inr"))["s"] or Decimal("0.00")
+            w_val = w_sq.aggregate(s=Sum(LEAD_VALUE))["s"] or Decimal("0.00")
+            p_val = o_sq.aggregate(s=Sum(LEAD_VALUE))["s"] or Decimal("0.00")
             seg_wise.append({
                 "segment": seg_label,
                 "total": sq.count(),
@@ -1199,7 +1224,7 @@ class SalesDashboardView(APIView):
             })
 
         upcoming_followups = pending_fu.order_by("due_date", "due_time")[:8]
-        hot_leads = open_leads_qs.filter(priority__in=["Urgent", "High"]).order_by("-estimated_value_inr")[:6]
+        hot_leads = open_leads_qs.filter(priority__in=["Urgent", "High"]).order_by(LEAD_VALUE.desc())[:6]
         if not hot_leads:
             hot_leads = open_leads_qs[:6]
 

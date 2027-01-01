@@ -78,6 +78,9 @@ function daysBetween(from: string, to: string): number {
   return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86_400_000);
 }
 
+/** A deliberate choice, so a payment is not left off its lead by mistake. */
+const NO_LEAD = 'none';
+
 const emptyForm = {
   customer: '',
   lead: '',
@@ -120,6 +123,9 @@ export function SalesPaymentsPage() {
   const [form, setForm] = useState({ ...emptyForm });
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [linkTo, setLinkTo] = useState('');
+
+  useEffect(() => { setLinkTo(''); }, [selected?.id]);
 
   const loadData = async () => {
     setLoading(true);
@@ -189,6 +195,7 @@ export function SalesPaymentsPage() {
   function formProblems() {
     const problems: Record<string, string> = {};
     if (!form.customer) problems.customer = 'Pick the company that paid.';
+    else if (!form.lead && !form.invoice && companyLeads.length > 0) problems.lead = 'Pick the lead this money is for, or choose “Not for a lead”.';
     const amount = Number(form.amount_inr);
     if (!form.amount_inr.trim() || !Number.isFinite(amount)) problems.amount_inr = 'Enter the amount received.';
     else if (amount <= 0) problems.amount_inr = 'The amount must be more than zero.';
@@ -200,6 +207,20 @@ export function SalesPaymentsPage() {
     return problems;
   }
 
+  async function linkLead(payment: SalesPaymentCollectionItem) {
+    setSaving(true);
+    try {
+      const updated = await api.post<SalesPaymentCollectionItem>(`/sales/crm/payments/${payment.id}/link_lead/`, { lead: Number(linkTo) });
+      showSuccess(`${rupees(updated.amount_inr)} now shows on ${updated.lead_code}.`);
+      setSelected(updated);
+      await loadData();
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Unable to link this payment.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleRecord(e: React.FormEvent) {
     e.preventDefault();
     const problems = formProblems();
@@ -209,7 +230,7 @@ export function SalesPaymentsPage() {
     try {
       const created = await api.post<SalesPaymentCollectionItem>('/sales/crm/payments/', {
         customer: Number(form.customer),
-        lead: form.lead ? Number(form.lead) : null,
+        lead: Number(form.lead) || null,
         invoice: form.invoice ? Number(form.invoice) : null,
         payment_type: form.payment_type,
         amount_inr: Number(form.amount_inr).toFixed(2),
@@ -308,6 +329,7 @@ export function SalesPaymentsPage() {
   const openReceivable = Number(kpis.open_receivables_inr || 0);
   const ref = REFERENCE_LABEL[form.method];
   const sel = selected;
+  const linkable = sel && !sel.lead ? leads.filter((l) => l.company === sel.customer) : [];
   const tabPills = (
     <TabPills
       ariaLabel="Payments or invoices"
@@ -366,20 +388,11 @@ export function SalesPaymentsPage() {
           onClick={() => setTab('PAYMENTS')}
         />
         <StatCard
-          label="Invoiced"
-          value={rupees(kpis.total_invoiced_inr)}
-          sub={`${kpis.invoices_count} invoice${kpis.invoices_count === 1 ? '' : 's'}`}
-          icon={FileText}
-          tone="blue"
-          onClick={() => setTab('INVOICES')}
-        />
-        <StatCard
-          label="Received on invoices"
-          value={rupees(kpis.total_invoice_paid_inr)}
-          sub={invoicedNum > 0 ? `${recoveryPct}% of invoiced amount` : 'No invoices yet'}
+          label="Order value"
+          value={rupees(kpis.order_value_inr)}
+          sub="Agreed with customers"
           icon={CheckCircle2}
-          tone="green"
-          onClick={() => setTab('INVOICES')}
+          tone="blue"
         />
         <StatCard
           label="Still due"
@@ -388,6 +401,13 @@ export function SalesPaymentsPage() {
           icon={IndianRupee}
           alert={openReceivable > 0}
           tone="orange"
+        />
+        <StatCard
+          label="Invoiced"
+          value={rupees(kpis.total_invoiced_inr)}
+          sub={invoicedNum > 0 ? `${kpis.invoices_count} invoice${kpis.invoices_count === 1 ? '' : 's'} · ${recoveryPct}% paid` : 'No invoices yet'}
+          icon={FileText}
+          tone="blue"
           onClick={() => setTab('INVOICES')}
         />
       </div>
@@ -661,6 +681,15 @@ export function SalesPaymentsPage() {
               </div>
             </div>
 
+            {!sel.lead && linkable.length > 0 && (
+              <div className="pay-link">
+                <div><strong>Not linked to a lead</strong><p>That is why the lead still shows ₹0 received. Pick the lead this money is for.</p></div>
+                <SelectDropdown ariaLabel="Lead for this payment" value={linkTo} placeholder="Pick the lead…" searchable
+                  options={linkable.map((l) => ({ value: String(l.id), label: `${l.lead_code} — ${l.title}`, subtext: l.stage }))} onChange={setLinkTo} />
+                <button type="button" className="btn btn-primary btn-sm" disabled={!linkTo || saving} onClick={() => void linkLead(sel)}>{saving ? 'Linking…' : 'Link payment'}</button>
+              </div>
+            )}
+
             {sel.notes && (
               <>
                 <div className="lead-section-label">Notes</div>
@@ -685,25 +714,26 @@ export function SalesPaymentsPage() {
                   searchable
                   options={companies.map((c) => ({ value: String(c.id), label: c.name, subtext: c.company_type }))}
                   onChange={(value) => {
-                    const leadStillFits = !form.lead || leads.find((l) => String(l.id) === form.lead)?.company?.toString() === value;
-                    updateForm({ customer: value, lead: leadStillFits ? form.lead : '', invoice: '' });
+                    const theirs = leads.filter((l) => String(l.company) === value && l.stage !== 'Lost');
+                    const keep = theirs.some((l) => String(l.id) === form.lead) ? form.lead : '';
+                    updateForm({ customer: value, lead: keep || (theirs.length === 1 ? String(theirs[0].id) : ''), invoice: '' });
                   }}
                 />
                 {formErrors.customer && <small className="field-error">{formErrors.customer}</small>}
               </div>
               <div className="field">
-                <label>Lead <span className="muted">(optional)</span></label>
+                <label>Lead{companyLeads.length > 0 && !form.invoice && form.customer ? ' *' : <span className="muted"> (optional)</span>}</label>
                 <SelectDropdown
                   ariaLabel="Lead"
                   value={form.lead}
                   placeholder={form.customer && companyLeads.length === 0 ? 'No leads for this company' : 'Pick the lead…'}
                   searchable
-                  options={companyLeads.map((l) => ({
+                  options={[...(form.customer && companyLeads.length ? [{ value: NO_LEAD, label: 'Not for a lead', subtext: 'It will not show as paid on any lead', keywords: 'none other' }] : []), ...companyLeads.map((l) => ({
                     value: String(l.id),
                     label: `${l.lead_code} — ${l.title}`,
                     subtext: form.customer ? l.stage : (l.company_display_name || l.company_name),
                     keywords: `${l.company_display_name} ${l.company_name}`,
-                  }))}
+                  }))]}
                   onChange={(value) => {
                     const lead = leads.find((l) => String(l.id) === value);
                     updateForm({ lead: value, ...(lead?.company && !form.customer ? { customer: String(lead.company) } : {}) });

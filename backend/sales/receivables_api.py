@@ -125,11 +125,19 @@ class ReceivablesView(APIView):
             .order_by("-payment_date", "-id")[:15]
         )
         pending_list = [serialize_payment(p) for p in pending]
+        # Money saved without naming a lead is still money received.
+        unlinked = ZERO
+        for amount, state in SalesPaymentCollection.objects.filter(lead__isnull=True).values_list("amount_inr", "status"):
+            unlinked += amount
+            totals["received"] += amount
+            if state == SalesPaymentCollection.STATUS_VERIFIED:
+                totals["verified"] += amount
         return Response({
             "summary": {
                 "deal_value_inr": str(totals["deal"]),
                 "received_inr": str(totals["received"]),
                 "verified_inr": str(totals["verified"]),
+                "unlinked_inr": str(unlinked),
                 "remaining_inr": str(totals["remaining"]),
                 "advance_due_inr": str(totals["advance_due"]),
                 "advance_due_count": advance_due_count,
