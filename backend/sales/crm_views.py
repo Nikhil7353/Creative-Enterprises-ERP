@@ -7,7 +7,7 @@ from django.db.models import Prefetch, Q, Sum
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -29,6 +29,7 @@ from .crm_serializers import (
 )
 from .models import FollowUp, Lead, LeadSource, SalesContact, SalesPaymentCollection, SalesTask, SalesTaskComment
 from .deal_terms import apply_deal, validate_deal
+from .lead_documents import add_documents, document_response, remove_document, uploaded_files
 from .followup_rules import CALL_LIMIT, CLOSED_STAGES, calls_since_progress, refresh_next_followup
 from .scoping import (
     activity_for,
@@ -134,7 +135,7 @@ class SalesContactViewSet(viewsets.ModelViewSet):
 class LeadViewSet(viewsets.ModelViewSet):
     queryset = (
         Lead.objects.select_related("company", "contact", "product", "assigned_to", "created_by")
-        .prefetch_related("additional_contacts", "product_lines__product", "indiamart_enquiries", "followups", "sales_collections")
+        .prefetch_related("additional_contacts", "product_lines__product", "indiamart_enquiries", "followups", "sales_collections", "documents__uploaded_by")
         .all()
     )
     serializer_class = LeadSerializer
@@ -200,6 +201,7 @@ class LeadViewSet(viewsets.ModelViewSet):
                 },
                 is_demo=False,
             )
+            add_documents(lead, uploaded_files(self.request), self.request.user)
 
     def perform_destroy(self, instance):
         if instance.stage in CLOSED_STAGES and not sees_all_sales(self.request.user):
@@ -212,6 +214,7 @@ class LeadViewSet(viewsets.ModelViewSet):
                 entity_label=label, action="DELETE_LEAD", previous_state=stage, is_demo=False,
             )
 
+    @transaction.atomic
     def perform_update(self, serializer):
         if "assigned_to" in serializer.validated_data and serializer.validated_data["assigned_to"] != serializer.instance.assigned_to:
             _check_assignee(self.request.user, serializer.validated_data["assigned_to"] or self.request.user)
@@ -239,6 +242,7 @@ class LeadViewSet(viewsets.ModelViewSet):
                 Decimal("0.00"),
             ).quantize(Decimal("0.01"))
         lead = serializer.save(**extra)
+        add_documents(lead, uploaded_files(self.request), self.request.user)
         log_audit(
             actor=self.request.user,
             module="sales_crm",
@@ -250,6 +254,29 @@ class LeadViewSet(viewsets.ModelViewSet):
             new_state=lead.stage,
             is_demo=False,
         )
+
+    @action(detail=True, methods=["post"])
+    def documents(self, request, pk=None):
+        """Attach more files to a lead."""
+        lead = self.get_object()
+        files = uploaded_files(request)
+        if not files:
+            raise ValidationError({"detail": "Choose at least one file."})
+        with transaction.atomic():
+            add_documents(lead, files, request.user)
+        return Response(self.get_serializer(self.get_queryset().get(pk=lead.pk)).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["get", "delete"], url_path=r"documents/(?P<document_id>\d+)")
+    def document(self, request, pk=None, document_id=None):
+        """Open or remove one file."""
+        document = self.get_object().documents.filter(pk=document_id).first()
+        if not document:
+            raise NotFound("This document was removed.")
+        if request.method == "GET":
+            return document_response(document)
+        with transaction.atomic():
+            remove_document(document, request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["post"])
     @transaction.atomic

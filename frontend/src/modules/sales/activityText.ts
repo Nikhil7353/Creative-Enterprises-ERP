@@ -44,6 +44,8 @@ export function typeLabel(entityType: string): string {
 const TEMPLATES: Record<string, string> = {
   CREATE_LEAD: 'created lead {r}',
   UPDATE_LEAD: 'edited lead {r}',
+  ADD_LEAD_DOCUMENTS: 'added documents to lead {r}',
+  REMOVE_LEAD_DOCUMENT: 'removed a document from lead {r}',
   CHANGE_LEAD_STAGE: 'moved lead {r}',
   UPDATE_DEAL_TERMS: 'updated the deal on {r}',
   ADD_LEAD_NOTE: 'added a note on {r}',

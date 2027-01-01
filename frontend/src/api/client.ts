@@ -141,6 +141,18 @@ export async function apiRequest<T = unknown>(
   return data as T;
 }
 
+/** A protected file (drawing, photo): fetched with the login, because it has no public link. */
+export async function fetchFile(path: string, isRetry = false): Promise<Blob> {
+  const token = getStoredToken();
+  const res = await fetch(`${API_BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (res.status === 401 && !isRetry && (await renewAccessToken())) return fetchFile(path, true);
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(extractErrorMessage(data), res.status, data);
+  }
+  return res.blob();
+}
+
 export const api = {
   get: <T = unknown>(path: string) => apiRequest<T>(path, { method: 'GET' }),
   post: <T = unknown>(path: string, body?: unknown, idempotencyKey?: string) =>

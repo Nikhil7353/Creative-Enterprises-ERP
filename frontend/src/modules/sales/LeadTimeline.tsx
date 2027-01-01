@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   CircleDot,
+  FileText,
   IndianRupee,
   MessageSquareText,
   PlugZap,
@@ -22,6 +23,8 @@ const INITIAL = 2;
 const LABELS: Record<string, { title: string; icon: typeof Activity; tone: string }> = {
   CREATE_LEAD: { title: 'Lead created', icon: Sparkles, tone: 'blue' },
   UPDATE_LEAD: { title: 'Lead details updated', icon: Activity, tone: 'slate' },
+  ADD_LEAD_DOCUMENTS: { title: 'Documents added', icon: FileText, tone: 'blue' },
+  REMOVE_LEAD_DOCUMENT: { title: 'Document removed', icon: FileText, tone: 'slate' },
   CHANGE_LEAD_STAGE: { title: 'Stage changed', icon: CircleDot, tone: 'blue' },
   ADD_LEAD_NOTE: { title: 'Note added', icon: MessageSquareText, tone: 'slate' },
   SCHEDULE_FOLLOWUP: { title: 'Follow-up scheduled', icon: CalendarClock, tone: 'orange' },
