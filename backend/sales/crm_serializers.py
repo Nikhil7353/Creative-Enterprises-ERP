@@ -250,8 +250,14 @@ class LeadSerializer(serializers.ModelSerializer):
         return attrs
 
     def to_internal_value(self, data):
-        data = data.dict() if hasattr(data, "dict") else data.copy()
-        for field_name in ("additional_contacts", "product_lines"):
+        # With a document attached the form arrives as multipart: lists are JSON text and "nothing" is "".
+        multipart = hasattr(data, "dict")
+        data = data.dict() if multipart else data.copy()
+        if multipart:
+            for field_name, value in data.items():
+                if value == "" and getattr(self.fields.get(field_name), "allow_null", False):
+                    data[field_name] = None
+        for field_name in ("additional_contacts", "product_lines", "tags"):
             value = data.get(field_name)
             if isinstance(value, str):
                 try:
