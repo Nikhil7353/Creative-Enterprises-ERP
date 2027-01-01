@@ -116,6 +116,14 @@ export type LeadStage =
   | 'Won'
   | 'Lost';
 
+export interface LeadDocumentItem {
+  id: number;
+  name: string;
+  size: number;
+  created_at: string;
+  uploaded_by: string;
+}
+
 export interface LeadItem {
   id: number;
   lead_code: string;
@@ -144,7 +152,7 @@ export interface LeadItem {
   next_followup_date: string | null;
   expected_close_date: string | null;
   actual_close_date: string | null;
-  document: string | null;
+  documents: LeadDocumentItem[];
   assigned_to: number | null;
   assigned_to_name: string;
   notes: string;

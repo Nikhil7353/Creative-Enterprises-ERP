@@ -12,6 +12,9 @@ from projects.models import Project, Requirement
 from .quotation_defaults import STANDARD_TERMS
 
 
+LEAD_DOCUMENT_TYPES = ["pdf", "doc", "docx", "xls", "xlsx", "txt", "png", "jpg", "jpeg"]
+
+
 def validate_lead_document_size(document):
     if document.size > 10 * 1024 * 1024:
         raise ValidationError("Lead documents must be 10 MB or smaller.")
@@ -438,6 +441,7 @@ class Lead(models.Model):
     next_followup_date = models.DateField(null=True, blank=True)
     expected_close_date = models.DateField(null=True, blank=True)
     actual_close_date = models.DateField(null=True, blank=True)
+    # Old single document. Files now live in LeadDocument; migration 0018 copied these over.
     document = models.FileField(
         upload_to="lead-documents/%Y/%m/",
         blank=True,
@@ -640,6 +644,25 @@ class SalesPaymentCollection(models.Model):
 
     def __str__(self) -> str:
         return f"{self.collection_number} - {self.customer.name} (INR {self.amount_inr})"
+
+
+class LeadDocument(models.Model):
+    """One of the files on a lead: the enquiry, a drawing, photos, the PO."""
+
+    lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name="documents")
+    file = models.FileField(
+        upload_to="lead-documents/%Y/%m/", validators=[FileExtensionValidator(LEAD_DOCUMENT_TYPES), validate_lead_document_size]
+    )
+    name = models.CharField(max_length=200)
+    size = models.PositiveIntegerField(default=0)
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return self.name
 
 
 class SalesTask(models.Model):

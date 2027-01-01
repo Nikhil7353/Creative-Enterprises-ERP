@@ -19,13 +19,13 @@ import {
   Plus,
   Target,
   Trash2,
-  Upload,
   UserRound,
   X,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { callByText, shortDateTime } from './indiamart';
 import { QuickContactModal, QuickSourceModal, useLeadSources } from './QuickAddDialogs';
+import { LeadDocumentPicker, LeadDocuments } from './LeadDocuments';
 import { LeadDesignCard } from '../design/pages';
 import { LeadTimeline } from './LeadTimeline';
 import { CallAttempts, CallRuleNote } from './CallRule';
@@ -230,7 +230,7 @@ export function SalesLeadsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<LeadItem | null>(null);
   const [form, setForm] = useState({ ...emptyForm });
-  const [documentFile, setDocumentFile] = useState<File | null>(null);
+  const [documentFiles, setDocumentFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
 
   const { sources: SOURCES, add: addSource } = useLeadSources();
@@ -486,7 +486,7 @@ export function SalesLeadsPage() {
   function openCreate(product?: ProductItem) {
     setEditingLead(null);
     setCloneSource(null);
-    setDocumentFile(null);
+    setDocumentFiles([]);
     setFormErrors({});
     const canOwn = user && (user.roles.includes('Owner') || user.roles.includes('Sales'));
     setForm({
@@ -588,7 +588,7 @@ export function SalesLeadsPage() {
   function openEdit(ld: LeadItem) {
     setEditingLead(ld);
     setCloneSource(null);
-    setDocumentFile(null);
+    setDocumentFiles([]);
     setFormErrors({});
     setForm(formFromLead(ld));
     setModalOpen(true);
@@ -598,7 +598,7 @@ export function SalesLeadsPage() {
     setActionMenu(null);
     setEditingLead(null);
     setCloneSource(ld);
-    setDocumentFile(null);
+    setDocumentFiles([]);
     setFormErrors({});
     setForm({
       ...formFromLead(ld),
@@ -666,7 +666,7 @@ export function SalesLeadsPage() {
         tags: parseLeadTags(form.tags),
       };
       let requestBody: FormData | typeof payload = payload;
-      if (documentFile) {
+      if (documentFiles.length) {
         const multipart = new FormData();
         Object.entries(payload).forEach(([key, value]) => {
           multipart.append(
@@ -674,7 +674,7 @@ export function SalesLeadsPage() {
             value === null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value),
           );
         });
-        multipart.append('document', documentFile);
+        documentFiles.forEach((file) => multipart.append('documents', file));
         requestBody = multipart;
       }
       if (editingLead) {
@@ -1584,17 +1584,14 @@ export function SalesLeadsPage() {
             <div className="lead-notes-card">
               <div className="lead-section-label">Requirement &amp; notes</div>
               <div className="lead-notes-text">{selectedLead.notes || 'No notes recorded yet.'}</div>
-              {selectedLead.document && (
-                <div className="lead-notes-doc">
-                  <span className="muted">Supporting document: </span>
-                  <a href={selectedLead.document} target="_blank" rel="noopener noreferrer">
-                    {selectedLead.document.split('/').pop() || 'Open attached document'}
-                  </a>
-                </div>
-              )}
               {selectedLead.lost_reason && (
                 <div className="lead-lost-reason">Lost reason: {selectedLead.lost_reason}</div>
               )}
+            </div>
+
+            <div className="lead-notes-card">
+              <div className="lead-section-label">Documents{selectedLead.documents.length > 0 ? ` (${selectedLead.documents.length})` : ''}</div>
+              <LeadDocuments lead={selectedLead} canAdd onChanged={async () => { await loadAll(); setDrawerReloadKey((key) => key + 1); }} />
             </div>
 
             <div className="lead-notes-card">
@@ -1867,59 +1864,9 @@ export function SalesLeadsPage() {
             </div>
 
             <div className="field">
-              <label htmlFor="lead-document">Supporting document <span className="field-optional">(optional)</span></label>
-              <input
-                id="lead-document"
-                type="file"
-                accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.png,.jpg,.jpeg"
-                style={{ display: 'none' }}
-                onChange={(e) => setDocumentFile(e.target.files?.[0] || null)}
-              />
-              <label
-                htmlFor="lead-document"
-                className={`lead-upload${documentFile ? ' has-file' : ''}`}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const dropped = e.dataTransfer.files?.[0];
-                  if (dropped) setDocumentFile(dropped);
-                }}
-              >
-                <span className="lead-upload-icon">{documentFile ? <FileText size={16} /> : <Upload size={16} />}</span>
-                <span className="lead-upload-text">
-                  <span className="lead-upload-name">{documentFile ? documentFile.name : 'Click or drop a file to attach it'}</span>
-                  <span className="lead-upload-hint">
-                    {documentFile
-                      ? `${documentFile.size >= 1024 * 1024 ? `${(documentFile.size / (1024 * 1024)).toFixed(2)} MB` : `${Math.max(1, Math.round(documentFile.size / 1024))} KB`} · Ready to upload`
-                      : 'PDF, Word, Excel, text, or image files up to 10 MB'}
-                  </span>
-                </span>
-                <span className="lead-upload-actions">
-                  <span className="btn btn-secondary btn-sm" style={{ pointerEvents: 'none' }}>{documentFile ? 'Change' : 'Browse'}</span>
-                  {documentFile && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      title="Remove file"
-                      aria-label="Remove attached file"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setDocumentFile(null);
-                        const inputEl = document.getElementById('lead-document') as HTMLInputElement | null;
-                        if (inputEl) inputEl.value = '';
-                      }}
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </span>
-              </label>
-              {!documentFile && editingLead?.document && (
-                <a className="lead-current-doc" href={editingLead.document} target="_blank" rel="noopener noreferrer">
-                  Current: {editingLead.document.split('/').pop() || 'Open attached document'}
-                </a>
-              )}
+              <label htmlFor="lead-document">Documents <span className="field-optional">(optional)</span></label>
+              {editingLead && <LeadDocuments lead={leads.find((ld) => ld.id === editingLead.id) || editingLead} onChanged={loadAll} />}
+              <LeadDocumentPicker files={documentFiles} onChange={setDocumentFiles} />
             </div>
           </section>
 

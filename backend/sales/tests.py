@@ -306,7 +306,7 @@ class SalesCRMAndRBACTests(TestCase):
                 format="multipart",
             )
             self.assertEqual(response.status_code, 201, response.data)
-            self.assertIn("/media/lead-documents/", response.data["document"])
+            self.assertEqual([d["name"] for d in response.data["documents"]], ["customer-rfq.pdf"])
             self.assertEqual(len(response.data["product_lines"]), 1)
 
             update = self.client.patch(
@@ -315,7 +315,7 @@ class SalesCRMAndRBACTests(TestCase):
                 format="json",
             )
             self.assertEqual(update.status_code, 200, update.data)
-            self.assertEqual(update.data["document"], response.data["document"])
+            self.assertEqual(update.data["documents"], response.data["documents"])
 
             invalid_upload = self.client.post(
                 "/api/sales/crm/leads/",

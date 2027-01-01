@@ -167,9 +167,18 @@ class LeadProductSerializer(serializers.ModelSerializer):
         return attrs
 
 
+def document_data(document) -> dict:
+    by = document.uploaded_by
+    return {
+        "id": document.id, "name": document.name, "size": document.size, "created_at": document.created_at,
+        "uploaded_by": (by.get_full_name() or by.username) if by else "",
+    }
+
+
 class LeadSerializer(serializers.ModelSerializer):
     company_display_name = serializers.SerializerMethodField()
     contact_display_name = serializers.SerializerMethodField()
+    documents = serializers.SerializerMethodField()
     tags = serializers.ListField(
         child=serializers.CharField(max_length=40, trim_whitespace=True),
         required=False,
@@ -221,7 +230,7 @@ class LeadSerializer(serializers.ModelSerializer):
             "next_followup_date",
             "expected_close_date",
             "actual_close_date",
-            "document",
+            "documents",
             "assigned_to",
             "assigned_to_name",
             "notes",
@@ -267,6 +276,9 @@ class LeadSerializer(serializers.ModelSerializer):
                         field_name: "Expected a valid JSON array.",
                     })
         return super().to_internal_value(data)
+
+    def get_documents(self, obj):
+        return [document_data(d) for d in obj.documents.all()]
 
     def get_company_display_name(self, obj):
         if obj.company:
