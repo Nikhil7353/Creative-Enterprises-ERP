@@ -18,7 +18,7 @@ class StoreLocationSerializer(serializers.ModelSerializer):
 class CustomerLookupSerializer(serializers.ModelSerializer):
     class Meta:
         model = Customer
-        fields = ["id", "code", "name", "company_type", "city", "is_active"]
+        fields = ["id", "code", "name", "company_type", "city", "contact_person", "phone", "email", "is_active"]
 
 
 class CustomerSerializer(serializers.ModelSerializer):
