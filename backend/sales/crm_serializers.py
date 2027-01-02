@@ -156,8 +156,13 @@ class LeadProductSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = LeadProduct
-        fields = ["id", "product", "product_code", "product_name", "custom_name", "quantity"]
+        fields = ["id", "product", "product_code", "product_name", "custom_name", "quantity", "unit_price_inr"]
         read_only_fields = ["id"]
+
+    def validate_quantity(self, value):
+        if value != value.to_integral_value():
+            raise serializers.ValidationError("Quantity must be a whole number.")
+        return value
 
     def validate(self, attrs):
         if attrs.get("product"):

@@ -135,6 +135,9 @@ function IndiaMartEnquiryPanel({ lead, saving, onCalled }: { lead: LeadItem; sav
 const PIPELINES = ['Online Leads'];
 const PRIORITIES: Array<LeadItem['priority']> = ['Low', 'Medium', 'High', 'Urgent'];
 
+/** One product row. `price` is for this lead only; the catalogue keeps its own. */
+const blankLine = () => ({ product: '', quantity: '1', price: '', custom_name: '', custom: false });
+
 const emptyForm = {
   title: '',
   pipeline: '',
@@ -146,7 +149,7 @@ const emptyForm = {
   contact_phone: '',
   contact_email: '',
   additional_contacts: [] as string[],
-  product_lines: [{ product: '', quantity: '1', custom_name: '', custom: false }],
+  product_lines: [blankLine()],
   estimated_value_inr: '',
   source: '',
   stage: '' as LeadStage,
@@ -173,6 +176,13 @@ type FollowupType = (typeof FOLLOWUP_TYPES)[number];
 const CLOSED_STAGES: LeadStage[] = ['Won', 'Lost'];
 type LeadForm = typeof emptyForm;
 
+/** "7899.00" → "7899", "99.50" → "99.5", nothing or zero → "". For editable boxes. */
+const plain = (value: string | number | null | undefined) => (Number(value) > 0 ? String(Math.round(Number(value) * 100) / 100) : '');
+/** "107500.00" → "1,07,500": no decimals unless there are paise. */
+const formatPrice = (value: string | number | null | undefined) => Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+/** Quantities are whole numbers; an older lead saved as 1.002 opens as 1. */
+const wholeQty = (value: string | null | undefined) => String(Math.max(1, Math.round(Number(value) || 1)));
+
 /** Required lead fields, with the message shown under each one when it is left empty. */
 function leadFormProblems(form: LeadForm): Record<string, string> {
   const problems: Record<string, string> = {};
@@ -186,6 +196,9 @@ function leadFormProblems(form: LeadForm): Record<string, string> {
   if (!form.priority) problems.priority = 'Choose a priority.';
   if (!form.assigned_to) problems.assigned_to = 'Choose who owns this lead.';
   if (!form.pipeline) problems.pipeline = 'Choose a pipeline.';
+  if (form.product_lines.some((line) => (line.custom ? line.custom_name.trim() : line.product) && !(Number(line.quantity) >= 1))) {
+    problems.product_lines = 'Enter a quantity of 1 or more for each product.';
+  }
   return problems;
 }
 
@@ -491,8 +504,8 @@ export function SalesLeadsPage() {
       assigned_to: canOwn ? String(user!.id) : '',
       ...(product ? {
         title: `${product.name} enquiry`,
-        product_lines: [{ product: String(product.id), quantity: '1', custom_name: '', custom: false }],
-        estimated_value_inr: Number(product.base_selling_price_inr) > 0 ? Number(product.base_selling_price_inr).toFixed(2) : '',
+        product_lines: [{ ...blankLine(), product: String(product.id), price: plain(product.base_selling_price_inr) }],
+        estimated_value_inr: plain(product.base_selling_price_inr),
       } : {}),
     });
     setModalOpen(true);
@@ -559,14 +572,15 @@ export function SalesLeadsPage() {
       product_lines: ld.product_lines?.length
         ? ld.product_lines.map((line) => ({
             product: line.product ? String(line.product) : '',
-            quantity: line.quantity || '1',
+            quantity: wholeQty(line.quantity),
+            price: line.unit_price_inr != null ? String(Number(line.unit_price_inr)) : plain(cataloguePrice(line.product)),
             custom_name: line.product ? '' : line.custom_name || '',
             custom: !line.product && Boolean(line.custom_name),
           }))
         : ld.product
-          ? [{ product: String(ld.product), quantity: ld.quantity || '1', custom_name: '', custom: false }]
-          : [{ product: '', quantity: '1', custom_name: '', custom: false }],
-      estimated_value_inr: ld.estimated_value_inr || '',
+          ? [{ ...blankLine(), product: String(ld.product), quantity: wholeQty(ld.quantity), price: plain(cataloguePrice(ld.product)) }]
+          : [blankLine()],
+      estimated_value_inr: plain(ld.estimated_value_inr),
       source: ld.source,
       stage: ld.stage,
       priority: ld.priority,
@@ -637,16 +651,16 @@ export function SalesLeadsPage() {
     setFormErrors(({ contact_name: _name, company_type: _type, ...rest }) => rest);
   }
 
+  function cataloguePrice(productId: number | string | null) {
+    return products.find((item) => String(item.id) === String(productId))?.base_selling_price_inr;
+  }
+
   function updateProductLines(productLines: typeof form.product_lines) {
-    const estimatedValue = productLines.reduce((total, line) => {
-      // Custom items have no list price, so they add nothing; the salesperson types the value.
-      const product = line.custom ? undefined : products.find((item) => String(item.id) === line.product);
-      return total + (product ? Number(product.base_selling_price_inr) * Number(line.quantity || 0) : 0);
-    }, 0);
+    const estimatedValue = productLines.reduce((total, line) => total + Number(line.price || (line.custom ? 0 : cataloguePrice(line.product)) || 0) * Number(line.quantity || 0), 0);
     setForm((current) => ({
       ...current,
       product_lines: productLines,
-      estimated_value_inr: estimatedValue > 0 ? estimatedValue.toFixed(2) : current.estimated_value_inr,
+      estimated_value_inr: estimatedValue > 0 ? plain(estimatedValue) : current.estimated_value_inr,
     }));
   }
 
@@ -666,7 +680,8 @@ export function SalesLeadsPage() {
         .map((line) => ({
           product: line.custom ? null : Number(line.product),
           custom_name: line.custom ? line.custom_name.trim() : '',
-          quantity: Number(line.quantity).toFixed(3),
+          quantity: String(Number(line.quantity)),
+          unit_price_inr: line.price === '' ? null : Number(line.price).toFixed(2),
         }));
       const firstProductLine = productLines.find((line) => line.product !== null);
       const payload = {
@@ -1604,7 +1619,7 @@ export function SalesLeadsPage() {
                   {selectedLead.product_lines?.length
                     ? selectedLead.product_lines.map((line) => (line.product
                       ? `${line.product_code} ${line.product_name} × ${formatQty(line.quantity)}`
-                      : `${line.product_name} (custom) × ${formatQty(line.quantity)}`)).join(', ')
+                      : `${line.product_name} (custom) × ${formatQty(line.quantity)}`) + (line.unit_price_inr ? ` at ₹${formatPrice(line.unit_price_inr)}` : '')).join(', ')
                     : selectedLead.product_code
                       ? `${selectedLead.product_code} — ${selectedLead.product_name} × ${formatQty(selectedLead.quantity)}`
                       : 'Custom / General'}
@@ -1808,8 +1823,12 @@ export function SalesLeadsPage() {
                   const setLine = (patch: Partial<typeof line>) => updateProductLines(form.product_lines.map((item, lineIndex) => (
                     lineIndex === index ? { ...item, ...patch } : item
                   )));
+                  const listPrice = line.custom ? '' : plain(cataloguePrice(line.product));
+                  const ownPrice = listPrice !== '' && line.price !== '' && Number(line.price) !== Number(listPrice);
                   return (
                     <div key={`product-line-${index}`} className="lead-product-editor">
+                      <div className="lead-line-field">
+                      <span aria-hidden="true">Product</span>
                       {line.custom ? (
                         <div className="lead-custom-item">
                           <input
@@ -1821,51 +1840,73 @@ export function SalesLeadsPage() {
                             onChange={(e) => setLine({ custom_name: e.target.value })}
                           />
                           <span className="lead-custom-tag">Custom item</span>
-                          <button type="button" className="lead-link-btn" onClick={() => setLine({ custom: false, custom_name: '' })}>
+                          <button type="button" className="lead-link-btn" onClick={() => setLine({ custom: false, custom_name: '', price: '' })}>
                             Pick from catalogue
                           </button>
                         </div>
                       ) : (
                         <SelectDropdown value={line.product} placeholder="Select a product…"
-                          ariaLabel={`Product ${index + 1}`} options={products.filter((p) => p.is_active || String(p.id) === line.product).map((p) => ({ value: String(p.id), label: `${p.code} — ${p.name} (${formatINR(p.base_selling_price_inr)})` }))}
-                          onChange={(value) => setLine({ product: value })} searchable
+                          ariaLabel={`Product ${index + 1}`} options={products.filter((p) => p.is_active || String(p.id) === line.product).map((p) => ({ value: String(p.id), label: `${p.code} — ${p.name} (₹${formatPrice(p.base_selling_price_inr)})` }))}
+                          onChange={(value) => setLine({ product: value, price: plain(cataloguePrice(value)) })} searchable
                           footerAction={{
                             label: 'Not in the list? Add as custom item',
-                            onClick: (searchText) => setLine({ custom: true, product: '', custom_name: searchText || '' }),
+                            onClick: (searchText) => setLine({ custom: true, product: '', price: '', custom_name: searchText || '' }),
                           }} />
                       )}
-                      <input
-                        type="number"
-                        step="0.001"
-                        min="0.001"
-                        className="input"
-                        aria-label={`Quantity for product ${index + 1}`}
-                        value={line.quantity}
-                        onChange={(e) => setLine({ quantity: e.target.value })}
-                      />
+                      </div>
+                      <div className="lead-line-field">
+                        <span aria-hidden="true">Qty</span>
+                        <input
+                          className="input num"
+                          inputMode="numeric"
+                          maxLength={7}
+                          aria-label={`Quantity for product ${index + 1}`}
+                          value={line.quantity}
+                          onChange={(e) => setLine({ quantity: e.target.value.replace(/\D/g, '') })}
+                        />
+                      </div>
+                      <div className="lead-line-field">
+                        <span aria-hidden="true">Price each (₹)</span>
+                        <input
+                          className={`input num${ownPrice ? ' lead-own-price' : ''}`}
+                          inputMode="decimal"
+                          maxLength={13}
+                          placeholder={line.custom ? 'Optional' : listPrice || '0'}
+                          aria-label={`Price each for product ${index + 1}, for this lead only`}
+                          value={line.price}
+                          onChange={(e) => { const price = e.target.value.replace(/,/g, ''); if (/^\d*\.?\d{0,2}$/.test(price)) setLine({ price }); }}
+                        />
+                      </div>
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
+                        className="btn btn-secondary btn-sm lead-line-remove"
                         aria-label={`Remove product ${index + 1}`}
                         onClick={() => updateProductLines(form.product_lines.filter((_, lineIndex) => lineIndex !== index))}
                       >
                         <Trash2 size={14} />
                       </button>
+                      {ownPrice && (
+                        <p className="lead-line-note">
+                          Price for this lead only. Catalogue price stays ₹{formatPrice(listPrice)}.
+                          <button type="button" className="lead-link-btn" onClick={() => setLine({ price: listPrice })}>Use catalogue price</button>
+                        </p>
+                      )}
                     </div>
                   );
                 })}
+                <FieldError message={formErrors.product_lines} />
                 <div className="lead-product-add">
                   <button
                     type="button"
                     className="lead-link-btn"
-                    onClick={() => updateProductLines([...form.product_lines, { product: '', quantity: '1', custom_name: '', custom: false }])}
+                    onClick={() => updateProductLines([...form.product_lines, blankLine()])}
                   >
                     <Plus size={14} /> Add product
                   </button>
                   <button
                     type="button"
                     className="lead-link-btn"
-                    onClick={() => updateProductLines([...form.product_lines, { product: '', quantity: '1', custom_name: '', custom: true }])}
+                    onClick={() => updateProductLines([...form.product_lines, { ...blankLine(), custom: true }])}
                   >
                     <Plus size={14} /> Add custom item
                   </button>
@@ -1877,12 +1918,10 @@ export function SalesLeadsPage() {
               <label htmlFor="lead-value">Estimated value (₹) <span className="field-optional">· calculated from the products, you can change it</span></label>
               <input
                 id="lead-value"
-                type="number"
-                step="0.01"
-                min="0"
+                inputMode="decimal"
                 className="input"
                 value={form.estimated_value_inr}
-                onChange={(e) => updateForm({ estimated_value_inr: e.target.value })}
+                onChange={(e) => { const value = e.target.value.replace(/,/g, ''); if (/^\d*\.?\d{0,2}$/.test(value)) updateForm({ estimated_value_inr: value }); }}
               />
             </div>
 
