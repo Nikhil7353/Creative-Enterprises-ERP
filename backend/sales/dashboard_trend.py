@@ -105,18 +105,23 @@ class SalesDashboardTrendView(APIView):
         return qs
 
     @staticmethod
+    def won_between(qs, start: date, end: date):
+        won = qs.filter(stage=Lead.STAGE_WON).only(
+            "actual_close_date", "updated_at", "estimated_value_inr", "deal_value_inr", "source", "assigned_to"
+        )
+        return won.filter(actual_close_date__range=(start, end)) | won.filter(
+            actual_close_date__isnull=True,
+            updated_at__date__range=(start - timedelta(days=1), end + timedelta(days=1)),
+        )
+
+    @staticmethod
     def _dated_rows(qs, metric: str, start: date, end: date):
         """(date, amount, source) for each lead that counts toward the metric between start and end."""
         rows = []
         if metric == "won":
             # Won revenue belongs to the day the deal closed. Older won leads without a close date fall
             # back to their last update.
-            won = qs.filter(stage=Lead.STAGE_WON).only("actual_close_date", "updated_at", "estimated_value_inr", "deal_value_inr", "source")
-            won = won.filter(actual_close_date__range=(start, end)) | won.filter(
-                actual_close_date__isnull=True,
-                updated_at__date__range=(start - timedelta(days=1), end + timedelta(days=1)),
-            )
-            for ld in won:
+            for ld in SalesDashboardTrendView.won_between(qs, start, end):
                 d = ld.actual_close_date or _local_date(ld.updated_at)
                 if start <= d <= end:
                     rows.append((d, float(ld.value_inr or 0), ld.source))
