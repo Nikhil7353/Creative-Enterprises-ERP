@@ -68,6 +68,16 @@ def validate_deal(lead: Lead, data: dict) -> dict:
         out["advance_asked_inr"] = asked
         out["advance_percent"] = (asked / deal_value * 100).quantize(CENT, rounding=ROUND_HALF_UP)
 
+    if "estimated_delivery_date" in data:
+        raw = data["estimated_delivery_date"] or None
+        try:
+            delivery = date.fromisoformat(raw) if raw else None
+        except (TypeError, ValueError):
+            raise ValidationError({"estimated_delivery_date": "Use the date format YYYY-MM-DD."})
+        if delivery and delivery != lead.estimated_delivery_date and delivery < get_effective_today():
+            raise ValidationError({"estimated_delivery_date": "The delivery date can't be in the past."})
+        out["estimated_delivery_date"] = delivery
+
     received = data.get("received")
     if received:
         if not isinstance(received, dict):
@@ -120,6 +130,21 @@ def apply_deal(lead: Lead, clean: dict, user) -> SalesPaymentCollection | None:
                 f"Deal ₹{lead.deal_value_inr:,.2f}"
                 + (f" · advance {lead.advance_percent}% = ₹{lead.advance_asked_inr:,.2f}" if lead.advance_asked_inr else "")
             ),
+            is_demo=False,
+        )
+    if "estimated_delivery_date" in clean and clean["estimated_delivery_date"] != lead.estimated_delivery_date:
+        before, after = lead.estimated_delivery_date, clean["estimated_delivery_date"]
+        lead.estimated_delivery_date = after
+        lead.save(update_fields=["estimated_delivery_date", "updated_at"])
+        log_audit(
+            actor=user,
+            module="sales_crm",
+            entity_type="Lead",
+            entity_id=lead.id,
+            entity_label=f"{lead.lead_code} — {lead.title}",
+            action="SET_DELIVERY_DATE",
+            previous_state=f"{before:%d %b %Y}" if before else "",
+            new_state=f"{after:%d %b %Y}" if after else "Removed",
             is_demo=False,
         )
     received = clean.get("received")

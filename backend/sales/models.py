@@ -421,6 +421,7 @@ class Lead(models.Model):
     next_followup_date = models.DateField(null=True, blank=True)
     expected_close_date = models.DateField(null=True, blank=True)
     actual_close_date = models.DateField(null=True, blank=True)
+    estimated_delivery_date = models.DateField(null=True, blank=True)
     # Old single document. Files now live in LeadDocument; migration 0018 copied these over.
     document = models.FileField(
         upload_to="lead-documents/%Y/%m/",

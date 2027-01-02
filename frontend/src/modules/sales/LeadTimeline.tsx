@@ -13,6 +13,7 @@ import {
   PlugZap,
   RotateCcw,
   Sparkles,
+  Truck,
   UserRoundCheck,
 } from 'lucide-react';
 import type { AuditLogItem } from '../../types/erp';
@@ -26,6 +27,7 @@ const LABELS: Record<string, { title: string; icon: typeof Activity; tone: strin
   ADD_LEAD_DOCUMENTS: { title: 'Documents added', icon: FileText, tone: 'blue' },
   REMOVE_LEAD_DOCUMENT: { title: 'Document removed', icon: FileText, tone: 'slate' },
   CHANGE_LEAD_STAGE: { title: 'Stage changed', icon: CircleDot, tone: 'blue' },
+  SET_DELIVERY_DATE: { title: 'Delivery date', icon: Truck, tone: 'blue' },
   ADD_LEAD_NOTE: { title: 'Note added', icon: MessageSquareText, tone: 'slate' },
   SCHEDULE_FOLLOWUP: { title: 'Follow-up scheduled', icon: CalendarClock, tone: 'orange' },
   RESCHEDULE_FOLLOWUP: { title: 'Follow-up rescheduled', icon: CalendarClock, tone: 'orange' },

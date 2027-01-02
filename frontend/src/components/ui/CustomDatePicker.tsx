@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CalendarDays, ChevronLeft, ChevronRight, Pencil } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Pencil, X } from 'lucide-react';
 
 function toIsoDate(date: Date) {
   const year = date.getFullYear();
@@ -44,25 +44,6 @@ export function CustomDatePicker({
     const [year, monthNumber] = value.split('-').map(Number);
     return new Date(year, monthNumber - 1, 1);
   });
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const calendarRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (!triggerRef.current?.contains(target) && !calendarRef.current?.contains(target)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
 
   const firstWeekday = new Date(month.getFullYear(), month.getMonth(), 1).getDay();
   const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
@@ -81,7 +62,6 @@ export function CustomDatePicker({
   return (
     <>
       <button
-        ref={triggerRef}
         type="button"
         className={`input custom-date-trigger${compact ? ' compact' : ''}`}
         style={style}
@@ -106,8 +86,8 @@ export function CustomDatePicker({
         <CalendarDays size={15} color="#64748b" aria-hidden="true" style={{ flexShrink: 0 }} />
       </button>
       {open && createPortal(
-        <div className="custom-date-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
-          <div ref={calendarRef} className="custom-date-dialog" role="dialog" aria-modal="true" aria-label={`${ariaLabel} picker`}>
+        <div className="custom-date-backdrop">
+          <div className="custom-date-dialog" role="dialog" aria-modal="true" aria-label={`${ariaLabel} picker`}>
             <section className="custom-date-summary">
               <span>Select date</span>
               <strong>{pendingDate ? longDate : 'No date selected'}</strong>
@@ -126,6 +106,7 @@ export function CustomDatePicker({
               </button>
             </section>
             <section className="custom-date-content">
+              <button type="button" className="custom-date-close" aria-label="Close calendar" onClick={() => setOpen(false)}><X size={16} /></button>
               {manualEntry ? (
                 <div className="custom-date-manual">
                   <label htmlFor="custom-date-entry">Enter date (DD-MM-YYYY or YYYY-MM-DD)</label>

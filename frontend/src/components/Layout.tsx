@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { Activity, ArrowRight, Bell, BellOff, CalendarClock, KeyRound, ListChecks, LogOut, Menu, Search, UserCheck, Users } from 'lucide-react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Activity, ArrowRight, Bell, BellOff, CalendarClock, KeyRound, ListChecks, LogOut, Menu, Search, UserCheck, Users, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { api } from '../api/client';
 import { getDefaultRouteForUser, getNavItemsForUser, isOwner, isSalesUser } from '../config/rbac';
@@ -28,6 +28,7 @@ interface SearchResult {
 export function Layout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -44,6 +45,9 @@ export function Layout() {
   const profileRef = useRef<HTMLDivElement | null>(null);
   const notifRef = useRef<HTMLDivElement | null>(null);
 
+  // The notification card stays open until its cross, but never follows the person to another page.
+  useEffect(() => setNotifOpen(false), [pathname]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -52,16 +56,12 @@ export function Layout() {
       } else if (e.key === 'Escape') {
         setSearchOpen(false);
         setProfileOpen(false);
-        setNotifOpen(false);
       }
     };
     const onDocClick = (e: MouseEvent) => {
       const target = e.target as Node;
       if (profileRef.current && !profileRef.current.contains(target)) {
         setProfileOpen(false);
-      }
-      if (notifRef.current && !notifRef.current.contains(target)) {
-        setNotifOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -395,6 +395,7 @@ export function Layout() {
                     {unreadCount > 0 && (
                       <button type="button" className="notif-mark-all" onClick={markAllRead}>Mark all read</button>
                     )}
+                    <button type="button" className="notif-close" aria-label="Close notifications" onClick={() => setNotifOpen(false)}><X size={16} /></button>
                   </div>
                   {shownNotifications.length === 0 ? (
                     <div className="notif-empty">

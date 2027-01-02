@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { X } from 'lucide-react';
 
+/** Closes only from its cross or its own buttons, like Modal. */
 export function DetailDrawer({
   open,
   onClose,
@@ -18,15 +19,6 @@ export function DetailDrawer({
   footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   return (
@@ -35,9 +27,6 @@ export function DetailDrawer({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
     >
       <div className="drawer-panel">
         <div

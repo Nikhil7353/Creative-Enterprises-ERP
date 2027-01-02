@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { AlertTriangle, CheckCircle2, Info, Loader2, X, type LucideIcon } from 'lucide-react';
 
 export function StatusBadge({ status }: { status: string }) {
@@ -224,6 +224,7 @@ export function PageHeader({
   );
 }
 
+/** Closes only from its cross or its own buttons, so a stray click or Esc never loses what was typed. */
 export function Modal({
   open,
   onClose,
@@ -235,15 +236,6 @@ export function Modal({
   title: string;
   children: React.ReactNode;
 }) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
   if (!open) return null;
   return (
     <div
@@ -251,9 +243,6 @@ export function Modal({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
     >
       <div className="modal-panel">
         <div className="card-header" style={{ backgroundColor: 'rgba(248, 250, 252, 0.72)' }}>
