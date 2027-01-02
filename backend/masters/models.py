@@ -87,6 +87,9 @@ class Customer(models.Model):
     )
     is_active = models.BooleanField(default=True)
     is_demo = models.BooleanField(default=False, db_index=True)
+    # Who added the company, so a second salesperson can be told whose it is. Empty on very old rows.
+    created_by = models.ForeignKey("auth.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(null=True, blank=True, default=timezone.now)
 
     class Meta:
         ordering = ["name"]

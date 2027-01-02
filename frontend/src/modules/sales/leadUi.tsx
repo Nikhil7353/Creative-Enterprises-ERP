@@ -10,6 +10,7 @@ import {
   Tag,
   Target,
   Trash2,
+  ReceiptIndianRupee,
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import type { LeadItem, LeadStage } from '../../types/erp';
@@ -197,7 +198,7 @@ export function PhoneLink({ phone }: { phone: string }) {
 /* ---------- the ⋮ menu ---------- */
 
 export type LeadMenuAction =
-  | 'stage' | 'followup' | 'quotation'
+  | 'stage' | 'followup' | 'quotation' | 'receipt'
   | 'call' | 'whatsapp' | 'email'
   | 'note' | 'tags'
   | 'edit' | 'clone' | 'delete';
@@ -242,6 +243,7 @@ export function leadMenuItems(lead: LeadItem, canDial = true): LeadMenuItem[] {
     { key: 'stage', label: 'Change stage', icon: <Target size={16} /> },
     { key: 'followup', label: 'Schedule follow-up', icon: <CalendarClock size={16} /> },
     { key: 'quotation', label: 'Create quotation', icon: <FileText size={16} /> },
+    { key: 'receipt', label: 'Payment receipt', icon: <ReceiptIndianRupee size={16} /> },
     phoneItem,
     { key: 'whatsapp', label: 'WhatsApp', icon: <WhatsAppGlyph />, href: wa, external: true, disabledHint: wa ? undefined : 'No phone' },
     { key: 'email', label: 'Email', icon: <Mail size={16} />, href: mail, disabledHint: mail ? undefined : 'No email' },

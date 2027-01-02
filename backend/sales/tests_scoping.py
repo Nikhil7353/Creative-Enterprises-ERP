@@ -38,7 +38,7 @@ class SalespersonVisibilityTests(TestCase):
     def _lead(self, client, title):
         res = client.post(
             "/api/sales/crm/leads/",
-            {"title": title, "company": self.company.id, "estimated_value_inr": "100000.00", "stage": "New"},
+            {"title": title, "company": self.company.id, "estimated_value_inr": "100000.00", "stage": "New", "confirm_duplicate": True},
             format="json",
         )
         self.assertEqual(res.status_code, 201, res.data)

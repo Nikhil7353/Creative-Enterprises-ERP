@@ -23,6 +23,7 @@ class CustomerLookupSerializer(serializers.ModelSerializer):
 
 class CustomerSerializer(serializers.ModelSerializer):
     assigned_to_name = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
     contacts_count = serializers.SerializerMethodField()
     leads_count = serializers.SerializerMethodField()
     orders_count = serializers.SerializerMethodField()
@@ -61,7 +62,15 @@ class CustomerSerializer(serializers.ModelSerializer):
             "order_value_inr",
             "received_inr",
             "due_inr",
+            "created_by_name",
+            "created_at",
         ]
+        read_only_fields = ["created_at"]
+        # Left empty, the company gets the next serial number.
+        extra_kwargs = {"code": {"required": False, "allow_blank": True}}
+
+    def get_created_by_name(self, obj):
+        return (obj.created_by.get_full_name() or obj.created_by.username) if obj.created_by else ""
 
     def get_assigned_to_name(self, obj):
         if not obj.assigned_to:

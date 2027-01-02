@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { BadgeCheck, CalendarClock, CheckCircle2, Clock3, FileText, IndianRupee, Plus, Tag, Wallet } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { BadgeCheck, CalendarClock, CheckCircle2, Clock3, Download, FileText, IndianRupee, Plus, Tag, Wallet } from 'lucide-react';
 import { ApiError, api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -23,6 +23,7 @@ import type { CompanyItem, InvoiceItem, LeadItem, SalesPaymentCollectionItem, Sa
 import { amountInWords } from './amountInWords';
 import { formatDate, localToday, useNarrowScreen } from './leadUi';
 import { Pager, pageOf } from './Pager';
+import { downloadReceipt } from './quotationPdf';
 
 type PaymentType = SalesPaymentCollectionItem['payment_type'];
 type Method = SalesPaymentCollectionItem['method'];
@@ -124,6 +125,8 @@ export function SalesPaymentsPage() {
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [linkTo, setLinkTo] = useState('');
+  const [savingReceipt, setSavingReceipt] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   useEffect(() => { setLinkTo(''); }, [selected?.id]);
 
@@ -157,6 +160,26 @@ export function SalesPaymentsPage() {
     setForm({ ...emptyForm, payment_date: today, ...prefill });
     setFormErrors({});
     setModalOpen(true);
+  }
+
+  // "Record a payment" in a lead's or quotation's receipt window comes here with the customer filled in.
+  useEffect(() => {
+    if (loading || !searchParams.get('record')) return;
+    const leadId = searchParams.get('lead') || '';
+    const lead = leads.find((l) => String(l.id) === leadId);
+    openRecord({ customer: searchParams.get('customer') || (lead?.company ? String(lead.company) : ''), lead: lead ? leadId : '' });
+    setSearchParams({}, { replace: true });
+  }, [loading, leads, searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function saveReceipt(payment: SalesPaymentCollectionItem) {
+    setSavingReceipt(true);
+    try {
+      await downloadReceipt(payment);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Unable to make the receipt. Try again.');
+    } finally {
+      setSavingReceipt(false);
+    }
   }
 
   function recordForInvoice(inv: InvoiceRow) {
@@ -243,6 +266,7 @@ export function SalesPaymentsPage() {
         ? `${rupees(created.amount_inr)} recorded as ${created.collection_number}. The Owner will verify it.`
         : `${rupees(created.amount_inr)} recorded as ${created.collection_number}.`);
       setModalOpen(false);
+      setSelected(created); // its receipt can be downloaded from here
       await loadData();
     } catch (err) {
       const data = err instanceof ApiError && err.data && typeof err.data === 'object' ? err.data as Record<string, unknown> : {};
@@ -641,11 +665,16 @@ export function SalesPaymentsPage() {
         title={sel ? `${rupees(sel.amount_inr)} from ${sel.customer_name}` : ''}
         subtitle={sel ? `${sel.collection_number} · ${sel.payment_type}` : undefined}
         badge={sel ? <StatusPill status={sel.status} /> : null}
-        footer={sel && isOwner && sel.status === 'Pending Verification' ? (
+        footer={sel ? (
           <div className="lead-drawer-footer">
-            <Link className="btn btn-primary lead-drawer-primary" to="/admin/receivables">
-              <BadgeCheck size={14} aria-hidden="true" /> Verify in Receivables
-            </Link>
+            <button type="button" className="btn btn-secondary" disabled={savingReceipt} onClick={() => void saveReceipt(sel)}>
+              <Download size={14} aria-hidden="true" /> {savingReceipt ? 'Making…' : 'Download receipt'}
+            </button>
+            {isOwner && sel.status === 'Pending Verification' && (
+              <Link className="btn btn-primary lead-drawer-primary" to="/admin/receivables">
+                <BadgeCheck size={14} aria-hidden="true" /> Verify in Receivables
+              </Link>
+            )}
           </div>
         ) : null}
       >

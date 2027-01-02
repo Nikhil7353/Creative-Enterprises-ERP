@@ -63,6 +63,8 @@ export interface CompanyItem {
   order_value_inr: string;
   received_inr: string;
   due_inr: string;
+  created_by_name: string;
+  created_at: string | null;
 }
 
 export interface SalesContactItem {
@@ -163,6 +165,8 @@ export interface LeadItem {
   indiamart?: LeadIndiaMart | null;
   call_attempts?: { count: number; limit: number };
   estimated_delivery_date?: string | null;
+  /** Only on won leads. */
+  work_progress?: { step: string; index: number; steps: string[]; percent: number; done: boolean; changed_at: string | null } | null;
   deal_value_inr?: string | null;
   advance_percent?: string | null;
   advance_asked_inr?: string | null;

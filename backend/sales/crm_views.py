@@ -31,7 +31,10 @@ from .models import LEAD_VALUE, FollowUp, Lead, LeadProduct, LeadSource, SalesCo
 from .deal_terms import apply_deal, validate_deal
 from .lead_documents import add_documents, document_response, remove_document, uploaded_files
 from .followup_rules import CALL_LIMIT, CLOSED_STAGES, calls_since_progress, refresh_next_followup
+from .lead_overlap import find_overlap, needs_confirming, tell_everyone
 from .money import money_by_company, total_of
+from .receipt_pdf import receipt_file
+from .work_progress import WORK_STEPS, set_work_step
 from .scoping import (
     activity_for,
     collections_for,
@@ -205,6 +208,48 @@ class LeadViewSet(viewsets.ModelViewSet):
                 is_demo=False,
             )
             add_documents(lead, uploaded_files(self.request), self.request.user)
+
+    @action(detail=False, methods=["post"])
+    def overlap(self, request):
+        """Who else is working with the customer being typed."""
+        return Response(self._overlap(request))
+
+    @staticmethod
+    def _overlap(request):
+        def number(field):
+            value = str(request.data.get(field) or "")
+            return int(value) if value.isdigit() else None
+
+        return find_overlap(
+            request.user, assignee_id=number("assigned_to"), company_id=number("company"),
+            company_name=str(request.data.get("company_name") or ""), phone=str(request.data.get("contact_phone") or ""),
+            company_type=str(request.data.get("company_type") or ""),
+        )
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        overlap = self._overlap(request)
+        question = needs_confirming(overlap)
+        if question and str(request.data.get("confirm_duplicate")).lower() != "true":
+            return Response({"detail": question, "overlap": overlap}, status=409)
+        self.perform_create(serializer)
+        tell_everyone(serializer.instance, overlap, request.user)
+        return Response(serializer.data, status=201)
+
+    @action(detail=True, methods=["post"])
+    @transaction.atomic
+    def work_step(self, request, pk=None):
+        """How far the order has come: shown as the progress bar on a won lead."""
+        lead = self.get_object()
+        if lead.stage != Lead.STAGE_WON:
+            raise ValidationError({"detail": "Only a won lead has work progress."})
+        step = request.data.get("step")
+        if step not in WORK_STEPS:
+            raise ValidationError({"step": f"Step must be one of: {', '.join(WORK_STEPS)}."})
+        set_work_step(lead, step, request.user)
+        lead = self.get_queryset().get(pk=lead.pk)
+        return Response(LeadSerializer(lead, context={"request": request}).data)
 
     def perform_destroy(self, instance):
         if instance.stage in CLOSED_STAGES and not sees_all_sales(self.request.user):
@@ -574,7 +619,7 @@ class SalesPaymentCollectionViewSet(viewsets.ModelViewSet):
         "partial_update": [ROLE_OWNER],
         "destroy": [ROLE_OWNER],
     }
-    filterset_fields = ["customer", "payment_type", "method", "status"]
+    filterset_fields = ["customer", "lead", "payment_type", "method", "status"]
     search_fields = ["collection_number", "customer__name", "reference_no", "notes"]
 
     def get_queryset(self):
@@ -607,6 +652,11 @@ class SalesPaymentCollectionViewSet(viewsets.ModelViewSet):
                 },
                 is_demo=False,
             )
+
+    @action(detail=True, methods=["get"])
+    def receipt(self, request, pk=None):
+        """The payment receipt as a PDF on the company letterhead."""
+        return receipt_file(self.get_object())
 
     @action(detail=True, methods=["post"])
     @transaction.atomic

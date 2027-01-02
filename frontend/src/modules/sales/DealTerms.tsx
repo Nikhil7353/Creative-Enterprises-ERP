@@ -339,7 +339,8 @@ function DealUpdateModal({ lead, open, onClose, onSaved }: { lead: LeadItem; ope
 /** Delivery date of a won lead, for the board, the list and the phone cards. */
 export function DeliveryLine({ lead }: { lead: LeadItem }) {
   if (lead.stage !== 'Won' || !lead.estimated_delivery_date) return null;
-  return <div className="delivery-line"><Truck size={13} aria-hidden="true" /> Delivery {formatDate(lead.estimated_delivery_date)}</div>;
+  const late = !lead.work_progress?.done && lead.estimated_delivery_date < todayLocal();
+  return <div className={`delivery-line${late ? ' late' : ''}`}><Truck size={13} aria-hidden="true" /> {late ? 'Late, was' : 'Delivery'} {formatDate(lead.estimated_delivery_date)}</div>;
 }
 
 /** One line for lead cards: "Paid 30% · ₹1,40,000 due". */

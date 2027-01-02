@@ -152,6 +152,7 @@ class SalesCRMAndRBACTests(TestCase):
                 "expected_close_date": close_date.isoformat(),
                 "assigned_to": owner.id,
                 "source": "Website",
+                "confirm_duplicate": True,
             },
             format="json",
         )

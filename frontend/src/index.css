@@ -3974,3 +3974,38 @@ button.lead-call-btn, button.lead-contact-btn { padding: 0; font-family: inherit
 .team-target-chart .team-target-label { font-weight: 600; fill: #1e293b; }
 .team-target-tip { position: absolute; top: 26px; z-index: 2; display: grid; gap: 4px; padding: 9px 12px; border: 1px solid #dbe4ec; border-radius: 9px; background: #fff; box-shadow: 0 8px 22px rgb(15 23 42 / 14%); font-size: 12.5px; white-space: nowrap; pointer-events: none; }
 .team-target-tip div { display: flex; align-items: center; gap: 7px; }
+.receipt-list, .dup-box ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.receipt-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 13px; border: 1px solid #e2e8f0; border-radius: 10px; }
+.receipt-list li > span, .dup-box li > span { display: grid; gap: 2px; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.receipt-list strong { font-size: 15px; color: #0f172a; }
+.receipt-note { font-size: 12.5px; color: #8a5a0b; }
+.receipt-list .btn, .dup-box .btn { flex: none; }
+.more-trigger { padding: 0 8px; }
+.work-bar { display: block; height: 7px; border-radius: 99px; background: #e2e8f0; overflow: hidden; }
+.work-bar > span { display: block; height: 100%; border-radius: inherit; background: #066987; transition: width .25s; }
+.done > .work-bar > span { background: #16a34a; }
+.work-line { display: grid; gap: 4px; margin-top: 7px; font-size: 12px; font-weight: 600; color: #0f4c66; }
+.work-line .work-bar { height: 5px; }
+.work-line.done { color: #15803d; }
+.work-card { display: grid; gap: 11px; padding: 14px; }
+.work-card-head { display: flex; justify-content: space-between; font-size: 13px; color: #0f172a; }
+.work-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px 10px; margin: 0; padding: 0; list-style: none; }
+.work-steps li { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #64748b; }
+.work-steps .past { color: #15803d; }
+.work-steps .now { font-weight: 700; color: #0f4c66; }
+.work-dot { flex: none; width: 13px; height: 13px; border: 2px solid #b6c2ce; border-radius: 50%; }
+.work-steps .now .work-dot { border: 4px solid #066987; }
+.work-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; }
+.work-card-foot > .muted { flex: 1; min-width: 110px; }
+.delivery-line.late { color: #b91c1c; }
+.dup-box { display: grid; gap: 10px; padding: 13px 14px; border: 1px solid #f3d19b; border-radius: 12px; background: #fff8ec; font-size: 13.5px; color: #5b3d0c; }
+.dup-box.strong { border-color: #efa9a9; background: #fef3f2; color: #7a1d1d; }
+.dup-box p { margin: 0; }
+.dup-title { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.dup-box li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border-radius: 9px; background: #fff; color: #334155; }
+.dup-box li strong { font-size: 14px; color: #0f172a; }
+.dup-by { font-weight: 600; color: #0f4c66; }
+.dup-confirm { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.dup-confirm input { flex: none; width: 17px; height: 17px; margin: 1px 0 0; }
+.dup-info { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 13px; color: #475569; }
+.lead-form .dup-box { margin-top: 12px; }
