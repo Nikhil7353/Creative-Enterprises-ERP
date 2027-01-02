@@ -165,6 +165,7 @@ export interface LeadItem {
   pending_followups_count: number;
   indiamart?: LeadIndiaMart | null;
   call_attempts?: { count: number; limit: number };
+  estimated_delivery_date?: string | null;
   deal_value_inr?: string | null;
   advance_percent?: string | null;
   advance_asked_inr?: string | null;

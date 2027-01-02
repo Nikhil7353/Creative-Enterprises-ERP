@@ -29,7 +29,7 @@ import { LeadDocumentPicker, LeadDocuments } from './LeadDocuments';
 import { LeadDesignCard } from '../design/pages';
 import { LeadTimeline } from './LeadTimeline';
 import { CallAttempts, CallRuleNote } from './CallRule';
-import { DEAL_STAGES, DealCardLine, DealSummaryCard, DealTermsFields, dealPayload, dealProblems, dealServerErrors, initialDeal, type DealState } from './DealTerms';
+import { DEAL_STAGES, DealCardLine, DealSummaryCard, DealTermsFields, DeliveryLine, dealPayload, dealProblems, dealServerErrors, initialDeal, type DealState } from './DealTerms';
 import {
   FollowupChip,
   OwnerInitials,
@@ -732,7 +732,7 @@ export function SalesLeadsPage() {
         stage: stageNext,
         lost_reason: lostReason.trim(),
         notes: stageNote.trim(),
-        ...(withDeal && stageDeal ? { deal: dealPayload(stageDeal, withReceived) } : {}),
+        ...(withDeal && stageDeal ? { deal: dealPayload(stageDeal, withReceived, stageNext === 'Won') } : {}),
       });
       showSuccess(`${stageModalLead.lead_code} moved to ${stageNext}.`);
       setStageModalLead(null);
@@ -1140,6 +1140,7 @@ export function SalesLeadsPage() {
                         <div className="lead-card-code">{ld.lead_code}</div>
                         {ld.indiamart && !ld.indiamart.contacted && ld.stage === 'New' && <LeadSourceLine ld={ld} />}
                         <DealCardLine lead={ld} />
+                        <DeliveryLine lead={ld} />
                         {isOpenLead(ld) && (
                           <div className="lead-card-next">
                             Next <FollowupChip date={ld.next_followup_date} />
@@ -1182,6 +1183,7 @@ export function SalesLeadsPage() {
                   {[ld.company_display_name || 'Prospect', ld.contact_display_name].filter(Boolean).join(' · ')}
                 </div>
                 {renderPhoneLine(ld)}
+                <DeliveryLine lead={ld} />
                 <div className="lead-mobile-foot">
                   <span className={`lead-stage-chip stage-${STAGE_TONE[ld.stage]}`}>
                     <PriorityTag priority={ld.priority} compact /> {ld.stage}
@@ -1298,11 +1300,14 @@ export function SalesLeadsPage() {
               {
                 key: 'stage',
                 header: 'Stage',
-                width: 132,
+                width: 164,
                 render: (ld) => (
-                  <span className={`lead-stage-chip stage-${STAGE_TONE[ld.stage]}`}>
-                    <PriorityTag priority={ld.priority} compact /> {ld.stage}
-                  </span>
+                  <>
+                    <span className={`lead-stage-chip stage-${STAGE_TONE[ld.stage]}`}>
+                      <PriorityTag priority={ld.priority} compact /> {ld.stage}
+                    </span>
+                    <DeliveryLine lead={ld} />
+                  </>
                 ),
               },
               {
@@ -2105,7 +2110,7 @@ export function SalesLeadsPage() {
           {DEAL_STAGES.includes(stageNext) && stageDeal && stageModalLead && (
             <DealTermsFields lead={stageModalLead} value={stageDeal}
               onChange={(next) => { setStageDeal(next); if (Object.keys(stageDealErrors).length) setStageDealErrors(dealProblems(next, stageModalLead, stageNext === 'Won')); }}
-              errors={stageDealErrors} withReceived={stageNext === 'Won'} />
+              errors={stageDealErrors} withReceived={stageNext === 'Won'} won={stageNext === 'Won'} />
           )}
 
           {stageNext === 'Lost' && (

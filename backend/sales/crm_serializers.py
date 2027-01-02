@@ -243,6 +243,7 @@ class LeadSerializer(serializers.ModelSerializer):
             "indiamart",
             "call_attempts",
             "stage_changed_at",
+            "estimated_delivery_date",
             "deal_value_inr",
             "advance_percent",
             "advance_asked_inr",
@@ -251,7 +252,7 @@ class LeadSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = [
-            "lead_code", "stage_changed_at", "value_inr", "deal_value_inr", "advance_percent", "advance_asked_inr",
+            "lead_code", "stage_changed_at", "value_inr", "estimated_delivery_date", "deal_value_inr", "advance_percent", "advance_asked_inr",
             "created_at", "updated_at",
         ]
 

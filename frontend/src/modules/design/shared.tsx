@@ -153,18 +153,15 @@ function FileViewer({ file, onClose }: { file: DesignFile; onClose: () => void }
         setUrl(made);
       })
       .catch((err) => !gone && setError(errorText(err, 'Could not open this file.')));
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
     return () => {
       gone = true;
-      window.removeEventListener('keydown', onKey);
       if (made) URL.revokeObjectURL(made);
     };
-  }, [file.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [file.id]);
 
   // Cards clip what is inside them, so the viewer is drawn at the top of the page.
   return createPortal(
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={file.name} onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={file.name}>
       <div className="dz-viewer">
         <div className="dz-viewer-head">
           <strong>{file.name}</strong>

@@ -1,11 +1,12 @@
 /** Deal value, advance asked (% or ₹), advance received and remaining, on the Change Stage form and in the lead drawer. */
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { IndianRupee, Percent } from 'lucide-react';
+import { IndianRupee, Percent, Truck } from 'lucide-react';
 import { ApiError, api } from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import { CustomDatePicker, Modal } from '../../components/ui';
 import type { LeadItem, LeadPaymentSummary } from '../../types/erp';
+import { formatDate } from './leadUi';
 
 export const DEAL_STAGES = ['Negotiation', 'Won'];
 const QUICK_PERCENTS = [10, 25, 30, 50, 100];
@@ -31,6 +32,7 @@ export interface DealState {
   recvMethod: string;
   recvRef: string;
   recvDate: string;
+  deliveryDate: string;
 }
 
 export function initialDeal(lead: LeadItem): DealState {
@@ -48,6 +50,7 @@ export function initialDeal(lead: LeadItem): DealState {
     recvMethod: 'UPI',
     recvRef: '',
     recvDate: todayLocal(),
+    deliveryDate: lead.estimated_delivery_date || '',
   };
 }
 
@@ -66,13 +69,15 @@ export function dealProblems(d: DealState, lead: LeadItem, withReceived: boolean
     if (d.recvMethod !== 'Cash' && !d.recvRef.trim()) e.recvRef = 'Enter the UTR / cheque / UPI reference.';
     if (d.recvDate && d.recvDate > todayLocal()) e.recvDate = 'The payment date can’t be in the future.';
   }
+  if (d.deliveryDate && d.deliveryDate < todayLocal() && d.deliveryDate !== lead.estimated_delivery_date) e.deliveryDate = 'The delivery date can’t be in the past.';
   return e;
 }
 
-export function dealPayload(d: DealState, withReceived: boolean) {
+export function dealPayload(d: DealState, withReceived: boolean, won: boolean) {
   const body: Record<string, unknown> = { deal_value_inr: d.dealValue, advance_mode: d.mode };
   if (d.mode === 'percent' && d.percent !== '') body.advance_percent = d.percent;
   if (d.mode === 'amount' && d.asked !== '') body.advance_asked_inr = d.asked;
+  if (won) body.estimated_delivery_date = d.deliveryDate || null;
   if (withReceived && d.recvAmount !== '') {
     body.received = { amount_inr: d.recvAmount, method: d.recvMethod, reference_no: d.recvRef.trim(), payment_date: d.recvDate };
   }
@@ -85,6 +90,7 @@ export function dealServerErrors(err: unknown): Record<string, string> {
   const map: Record<string, string> = {
     deal_value_inr: 'dealValue', advance_percent: 'advance', advance_asked_inr: 'advance',
     received_amount_inr: 'recvAmount', received_reference_no: 'recvRef', received_payment_date: 'recvDate', received_method: 'recvRef',
+    estimated_delivery_date: 'deliveryDate',
   };
   const out: Record<string, string> = {};
   Object.entries(err.data as Record<string, unknown>).forEach(([k, v]) => {
@@ -93,12 +99,13 @@ export function dealServerErrors(err: unknown): Record<string, string> {
   return out;
 }
 
-export function DealTermsFields({ lead, value, onChange, errors, withReceived }: {
+export function DealTermsFields({ lead, value, onChange, errors, withReceived, won }: {
   lead: LeadItem;
   value: DealState;
   onChange: (next: DealState) => void;
   errors: Record<string, string>;
   withReceived: boolean;
+  won: boolean;
 }) {
   const d = value;
   const deal = num(d.dealValue);
@@ -199,6 +206,15 @@ export function DealTermsFields({ lead, value, onChange, errors, withReceived }:
         </div>
       )}
 
+      {won && (
+        <div className="field deal-delivery-field">
+          <label>Estimated delivery date <span className="muted">(optional)</span></label>
+          <CustomDatePicker ariaLabel="Estimated delivery date" placeholder="Pick a date" value={d.deliveryDate}
+            min={d.deliveryDate && d.deliveryDate < todayLocal() ? undefined : todayLocal()} onChange={(v) => set({ deliveryDate: v })} />
+          {errors.deliveryDate && <div className="field-error">{errors.deliveryDate}</div>}
+        </div>
+      )}
+
       <dl className="deal-totals" aria-live="polite">
         <div><dt>Deal value</dt><dd className="num">{inr(deal)}</dd></div>
         <div><dt>Received{already > 0 ? ' (incl. earlier)' : ''}</dt><dd className="num ok">{inr(already + recv)}</dd></div>
@@ -232,6 +248,15 @@ export function DealSummaryCard({ lead, onUpdated }: { lead: LeadItem; onUpdated
           </button>
         )}
       </div>
+      {lead.stage === 'Won' && (
+        <div className={`deal-delivery${lead.estimated_delivery_date ? '' : ' empty'}`}>
+          <Truck size={17} aria-hidden="true" />
+          <span>Estimated delivery</span>
+          {lead.estimated_delivery_date
+            ? <strong>{formatDate(lead.estimated_delivery_date)}</strong>
+            : <button type="button" className="deal-delivery-add" onClick={() => setOpen(true)}>Add date</button>}
+        </div>
+      )}
       {s?.deal_value_inr ? (
         <>
           <dl className="deal-card-rows">
@@ -286,7 +311,7 @@ function DealUpdateModal({ lead, open, onClose, onSaved }: { lead: LeadItem; ope
     if (Object.keys(problems).length) return;
     setSaving(true);
     try {
-      await api.post(`/sales/crm/leads/${lead.id}/deal/`, dealPayload(d, withReceived));
+      await api.post(`/sales/crm/leads/${lead.id}/deal/`, dealPayload(d, withReceived, lead.stage === 'Won'));
       showSuccess(d.recvAmount ? `Payment of ${inr(num(d.recvAmount))} recorded for ${lead.lead_code}.` : `Deal terms saved for ${lead.lead_code}.`);
       onSaved();
     } catch (err) {
@@ -301,7 +326,7 @@ function DealUpdateModal({ lead, open, onClose, onSaved }: { lead: LeadItem; ope
     <Modal open={open} onClose={() => !saving && onClose()} title={`Deal & payments: ${lead.lead_code}`}>
       <form onSubmit={submit} style={{ display: 'grid', gap: 14 }}>
         <DealTermsFields lead={lead} value={d} errors={errors}
-          onChange={(next) => { setD(next); if (Object.keys(errors).length) setErrors(dealProblems(next, lead, withReceived)); }} withReceived={withReceived} />
+          onChange={(next) => { setD(next); if (Object.keys(errors).length) setErrors(dealProblems(next, lead, withReceived)); }} withReceived={withReceived} won={lead.stage === 'Won'} />
         <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>Cancel</button>
           <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
@@ -309,6 +334,12 @@ function DealUpdateModal({ lead, open, onClose, onSaved }: { lead: LeadItem; ope
       </form>
     </Modal>
   );
+}
+
+/** Delivery date of a won lead, for the board, the list and the phone cards. */
+export function DeliveryLine({ lead }: { lead: LeadItem }) {
+  if (lead.stage !== 'Won' || !lead.estimated_delivery_date) return null;
+  return <div className="delivery-line"><Truck size={13} aria-hidden="true" /> Delivery {formatDate(lead.estimated_delivery_date)}</div>;
 }
 
 /** One line for lead cards: "Paid 30% · ₹1,40,000 due". */
