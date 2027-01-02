@@ -38,6 +38,7 @@ import {
   TimingBadge,
 } from '../../components/ui';
 import { isOwner } from '../../config/rbac';
+import { TeamTargetCard } from './TeamTargetCard';
 import type { AuditLogItem, SalesDashboardData } from '../../types/erp';
 import { collapseRepeats, isLoggedActivity, sentenceParts, typeLabel } from './activityText';
 import { formatDateTime, localToday, useNarrowScreen } from './leadUi';
@@ -366,6 +367,9 @@ export function SalesDashboardPage() {
           </div>
         </section>
       )}
+
+      {/* Above the filters: the target is always for the whole month. */}
+      <TeamTargetCard />
 
       <div className="card dash-filters">
         {isPhone ? (

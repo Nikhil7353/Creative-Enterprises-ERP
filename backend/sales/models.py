@@ -908,3 +908,18 @@ class LeadSource(models.Model):
     @classmethod
     def active_names(cls) -> list[str]:
         return list(cls.objects.filter(is_active=True).order_by("name").values_list("name", flat=True))
+
+
+class SalesTarget(models.Model):
+    """What each salesperson should win in a month. It holds for later months until the Owner changes it."""
+
+    month = models.DateField(unique=True)  # first day of the month it starts from
+    amount_inr = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("1.00"))])
+    set_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-month"]
+
+    def __str__(self) -> str:
+        return f"INR {self.amount_inr} from {self.month:%b %Y}"
