@@ -32,10 +32,11 @@ const leadsText = (n: number) => `${n} lead${n === 1 ? '' : 's'}`;
 
 /** Round steps for the left scale: 1, 2 or 5 × a power of ten. */
 function scale(max: number) {
-  const rough = (max || 1) / 4;
+  max = max || 100000; // nothing won and no target yet: still show a sensible scale
+  const rough = max / 4;
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 5, 10].find((m) => m * power >= rough)! * power;
-  const top = Math.ceil((max || 1) / step) * step;
+  const top = Math.ceil(max / step) * step;
   return { top, ticks: Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step) };
 }
 
