@@ -24,6 +24,7 @@ import { amountInWords } from './amountInWords';
 import { formatDate, localToday, useNarrowScreen } from './leadUi';
 import { Pager, pageOf } from './Pager';
 import { downloadReceipt } from './quotationPdf';
+import { PaidToField, UpiAppField } from './PaymentAccount';
 
 type PaymentType = SalesPaymentCollectionItem['payment_type'];
 type Method = SalesPaymentCollectionItem['method'];
@@ -81,6 +82,8 @@ function daysBetween(from: string, to: string): number {
 
 /** A deliberate choice, so a payment is not left off its lead by mistake. */
 const NO_LEAD = 'none';
+/** Filter choice for payments saved before account names were kept. */
+const NO_NAME = '__none';
 
 const emptyForm = {
   customer: '',
@@ -90,6 +93,8 @@ const emptyForm = {
   amount_inr: '',
   payment_date: '',
   method: 'NEFT' as Method,
+  upi_app: '',
+  paid_to: '',
   reference_no: '',
   notes: '',
 };
@@ -111,6 +116,9 @@ export function SalesPaymentsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'' | Status>('');
   const [typeFilter, setTypeFilter] = useState<'' | PaymentType>('');
+  const [accountFilter, setAccountFilter] = useState('');
+  const [editDetails, setEditDetails] = useState<{ upi_app: string; paid_to: string; reference_no: string } | null>(null);
+  const [detailErrors, setDetailErrors] = useState<Record<string, string>>({});
   const [period, setPeriod] = useState<Period>('All time');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
@@ -128,7 +136,7 @@ export function SalesPaymentsPage() {
   const [savingReceipt, setSavingReceipt] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
 
-  useEffect(() => { setLinkTo(''); }, [selected?.id]);
+  useEffect(() => { setLinkTo(''); setEditDetails(null); }, [selected?.id]);
 
   const loadData = async () => {
     setLoading(true);
@@ -224,10 +232,29 @@ export function SalesPaymentsPage() {
     else if (amount <= 0) problems.amount_inr = 'The amount must be more than zero.';
     if (!form.payment_date) problems.payment_date = 'Pick the date the money came in.';
     else if (form.payment_date > today) problems.payment_date = 'The date cannot be in the future.';
-    if (form.method !== 'Cash' && !form.reference_no.trim()) {
-      problems.reference_no = `Enter the ${REFERENCE_LABEL[form.method].noun} so the Owner can match it with the bank.`;
-    }
+    if (!form.paid_to.trim()) problems.paid_to = form.method === 'Cash' ? 'Say who took the cash.' : 'Say whose account received the money.';
     return problems;
+  }
+
+  async function saveDetails(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected || !editDetails) return;
+    setSaving(true);
+    try {
+      const updated = await api.post<SalesPaymentCollectionItem>(`/sales/crm/payments/${selected.id}/details/`, editDetails);
+      showSuccess(`${updated.collection_number} updated.`);
+      setSelected(updated);
+      setEditDetails(null);
+      await loadData();
+    } catch (err) {
+      const data = err instanceof ApiError && err.data && typeof err.data === 'object' ? err.data as Record<string, unknown> : {};
+      const fields: Record<string, string> = {};
+      Object.entries(data).forEach(([key, val]) => { fields[key] = Array.isArray(val) ? String(val[0]) : String(val); });
+      setDetailErrors(fields);
+      if (!fields.paid_to && !fields.reference_no) showError(err instanceof Error ? err.message : 'Unable to save the details.');
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function linkLead(payment: SalesPaymentCollectionItem) {
@@ -259,6 +286,8 @@ export function SalesPaymentsPage() {
         amount_inr: Number(form.amount_inr).toFixed(2),
         payment_date: form.payment_date,
         method: form.method,
+        upi_app: form.method === 'UPI' ? form.upi_app : '',
+        paid_to: form.paid_to.trim(),
         reference_no: form.reference_no.trim(),
         notes: form.notes.trim(),
       });
@@ -286,15 +315,16 @@ export function SalesPaymentsPage() {
   const filteredPayments = useMemo(() => collections.filter((c) => {
     if (statusFilter && c.status !== statusFilter) return false;
     if (typeFilter && c.payment_type !== typeFilter) return false;
+    if (accountFilter && (accountFilter === NO_NAME ? c.paid_to : c.paid_to !== accountFilter)) return false;
     if (dateFrom && c.payment_date < dateFrom) return false;
     if (dateTo && c.payment_date > dateTo) return false;
     if (search.trim()) {
       const q = search.trim().toLowerCase();
-      const hay = `${c.collection_number} ${c.customer_name} ${c.reference_no} ${c.method} ${c.payment_type} ${c.lead_code} ${c.invoice_number} ${c.notes}`.toLowerCase();
+      const hay = `${c.collection_number} ${c.customer_name} ${c.reference_no} ${c.method_label} ${c.paid_to} ${c.payment_type} ${c.lead_code} ${c.invoice_number} ${c.notes}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
-  }), [collections, statusFilter, typeFilter, dateFrom, dateTo, search]);
+  }), [collections, statusFilter, typeFilter, accountFilter, dateFrom, dateTo, search]);
 
   const filteredInvoices = invoices
     .filter((inv) => {
@@ -304,16 +334,17 @@ export function SalesPaymentsPage() {
     })
     .sort((a, b) => Number(b.open_balance_inr) - Number(a.open_balance_inr) || (a.due_date || '').localeCompare(b.due_date || ''));
 
-  const paymentFiltersOn = Boolean(statusFilter || typeFilter || period !== 'All time' || onDay || search);
+  const paymentFiltersOn = Boolean(statusFilter || typeFilter || accountFilter || period !== 'All time' || onDay || search);
 
   // Any filter change starts again at page 1.
-  useEffect(() => { setPage(1); }, [statusFilter, typeFilter, dateFrom, dateTo, search]);
+  useEffect(() => { setPage(1); }, [statusFilter, typeFilter, accountFilter, dateFrom, dateTo, search]);
   useEffect(() => { setInvoicePage(1); }, [search]);
   const visiblePayments = pageOf(filteredPayments, page, pageSize);
   const visibleInvoices = pageOf(filteredInvoices, invoicePage, pageSize);
   function clearFilters() {
     setStatusFilter('');
     setTypeFilter('');
+    setAccountFilter('');
     setPeriod('All time');
     setCustomFrom('');
     setCustomTo('');
@@ -353,6 +384,8 @@ export function SalesPaymentsPage() {
   const openReceivable = Number(kpis.open_receivables_inr || 0);
   const ref = REFERENCE_LABEL[form.method];
   const sel = selected;
+  const accountNames = [...new Set(collections.map((c) => c.paid_to).filter(Boolean))].sort();
+  const canEditDetails = Boolean(sel && (isOwner || sel.status !== 'Verified'));
   const linkable = sel && !sel.lead ? leads.filter((l) => l.company === sel.customer) : [];
   const tabPills = (
     <TabPills
@@ -443,7 +476,7 @@ export function SalesPaymentsPage() {
             onSearchChange={setSearch}
             searchPlaceholder="Search company, receipt, UTR, lead…"
             tabs={tabPills}
-            activeFilters={[statusFilter, typeFilter, period !== 'All time' ? period : '', onDay].filter(Boolean).length}
+            activeFilters={[statusFilter, typeFilter, accountFilter, period !== 'All time' ? period : '', onDay].filter(Boolean).length}
             filters={
               <>
                 <SelectDropdown
@@ -471,6 +504,19 @@ export function SalesPaymentsPage() {
                   onChange={(v) => setTypeFilter(v as '' | PaymentType)}
                   options={[{ value: '', label: 'Any kind' }, ...PAYMENT_TYPES.map((t) => ({ value: t, label: t }))]}
                 />
+                {accountNames.length > 0 && (
+                  <SelectDropdown
+                    ariaLabel="Account"
+                    icon={Wallet}
+                    value={accountFilter}
+                    defaultValue=""
+                    searchable={accountNames.length > 6}
+                    minWidth={150}
+                    onChange={setAccountFilter}
+                    options={[{ value: '', label: 'Any account' }, ...accountNames.map((n) => ({ value: n, label: n })),
+                      ...(collections.some((c) => !c.paid_to) ? [{ value: NO_NAME, label: 'Not recorded' }] : [])]}
+                  />
+                )}
                 <SelectDropdown
                   ariaLabel="When"
                   icon={CalendarClock}
@@ -510,7 +556,7 @@ export function SalesPaymentsPage() {
           {collections.length === 0 ? (
             <EmptyState
               title="No payments recorded yet"
-              description="When a customer pays a booking advance or an invoice, record it here with the UTR or cheque number."
+              description="When a customer pays a booking advance or an invoice, record it here with the name of the account it reached."
               action={<button type="button" className="btn btn-primary" onClick={() => openRecord()}><IndianRupee size={15} /><span>Record payment</span></button>}
             />
           ) : filteredPayments.length === 0 ? (
@@ -529,7 +575,7 @@ export function SalesPaymentsPage() {
                       <strong className="num pay-amount">{rupees(c.amount_inr)}</strong>
                     </span>
                     <span className="pay-card-meta">
-                      {c.payment_type} · {c.method} · {formatDate(c.payment_date)}
+                      {c.payment_type} · {c.method_label}{c.paid_to ? ` to ${c.paid_to}` : ''} · {formatDate(c.payment_date)}
                     </span>
                     <span className="pay-card-foot">
                       <span className="pay-card-code">{c.collection_number}{c.lead_code ? ` · ${c.lead_code}` : ''}</span>
@@ -566,7 +612,8 @@ export function SalesPaymentsPage() {
                   header: 'Paid by',
                   render: (c) => (
                     <span className="pay-method">
-                      <strong>{c.method}</strong>
+                      <strong>{c.method_label}</strong>
+                      {c.paid_to && <span className="pay-sub">to {c.paid_to}</span>}
                       {c.reference_no && <span className="pay-sub">{c.reference_no}</span>}
                     </span>
                   ),
@@ -697,10 +744,9 @@ export function SalesPaymentsPage() {
 
             <div className="lead-details-card">
               <div><div className="lead-detail-label">Date</div><div className="lead-detail-value">{formatDate(sel.payment_date)}</div></div>
-              <div><div className="lead-detail-label">Paid by</div><div className="lead-detail-value">{sel.method}</div></div>
-              {sel.reference_no && (
-                <div className="lead-detail-wide"><div className="lead-detail-label">{REFERENCE_LABEL[sel.method]?.label || 'Reference'}</div><div className="lead-detail-value">{sel.reference_no}</div></div>
-              )}
+              <div><div className="lead-detail-label">Paid by</div><div className="lead-detail-value">{sel.method_label}</div></div>
+              <div><div className="lead-detail-label">{sel.method === 'Cash' ? 'Cash received by' : 'Paid to'}</div><div className="lead-detail-value">{sel.paid_to || 'Not recorded'}</div></div>
+              <div><div className="lead-detail-label">{REFERENCE_LABEL[sel.method]?.label || 'Reference'}</div><div className="lead-detail-value">{sel.reference_no || 'Not added yet'}</div></div>
               {sel.lead_code && <div><div className="lead-detail-label">Lead</div><div className="lead-detail-value">{leadLink(sel)}</div></div>}
               {sel.order_number && <div><div className="lead-detail-label">Order</div><div className="lead-detail-value">{sel.order_number}</div></div>}
               {sel.invoice_number && <div><div className="lead-detail-label">Invoice</div><div className="lead-detail-value">{sel.invoice_number}</div></div>}
@@ -709,6 +755,29 @@ export function SalesPaymentsPage() {
                 <div className="lead-detail-value">{sel.recorded_by_name || '—'}<span className="muted"> · {new Date(sel.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span></div>
               </div>
             </div>
+
+            {canEditDetails && (editDetails ? (
+              <form className="pay-details-form" onSubmit={saveDetails} noValidate>
+                {sel.method === 'UPI' && <UpiAppField id="edit-upi-app" value={editDetails.upi_app} onChange={(upi_app) => setEditDetails({ ...editDetails, upi_app })} />}
+                <PaidToField id="edit-paid-to" value={editDetails.paid_to} cash={sel.method === 'Cash'} required error={detailErrors.paid_to}
+                  onChange={(paid_to) => setEditDetails({ ...editDetails, paid_to })} />
+                <div className="field">
+                  <label htmlFor="edit-ref">{REFERENCE_LABEL[sel.method]?.label || 'Reference'} <span className="muted">(optional)</span></label>
+                  <input id="edit-ref" className="input" value={editDetails.reference_no} placeholder={REFERENCE_LABEL[sel.method]?.placeholder}
+                    onChange={(e) => setEditDetails({ ...editDetails, reference_no: e.target.value })} />
+                  {detailErrors.reference_no && <small className="field-error">{detailErrors.reference_no}</small>}
+                </div>
+                <div className="row-actions" style={{ gap: 8 }}>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditDetails(null)}>Cancel</button>
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>{saving ? 'Saving…' : 'Save details'}</button>
+                </div>
+              </form>
+            ) : (
+              <button type="button" className="lead-link-btn pay-edit-details"
+                onClick={() => { setDetailErrors({}); setEditDetails({ upi_app: sel.upi_app, paid_to: sel.paid_to, reference_no: sel.reference_no }); }}>
+                {sel.reference_no && sel.paid_to ? 'Correct these details' : `Add ${[!sel.paid_to && 'account name', !sel.reference_no && (REFERENCE_LABEL[sel.method]?.noun || 'reference')].filter(Boolean).join(' and ')}`}
+              </button>
+            ))}
 
             {!sel.lead && linkable.length > 0 && (
               <div className="pay-link">
@@ -837,8 +906,13 @@ export function SalesPaymentsPage() {
                 ))}
               </div>
             </div>
+            <div className="form-grid">
+              {form.method === 'UPI' && <UpiAppField id="pay-upi-app" value={form.upi_app} onChange={(upi_app) => updateForm({ upi_app })} />}
+              <PaidToField id="pay-paid-to" value={form.paid_to} cash={form.method === 'Cash'} required error={formErrors.paid_to}
+                onChange={(paid_to) => updateForm({ paid_to })} />
+            </div>
             <div className="field">
-              <label htmlFor="pay-ref">{ref.label}{form.method !== 'Cash' ? ' *' : ''}</label>
+              <label htmlFor="pay-ref">{ref.label} <span className="muted">(optional, you can add it later)</span></label>
               <input id="pay-ref" className="input" placeholder={ref.placeholder} value={form.reference_no}
                 aria-invalid={Boolean(formErrors.reference_no)}
                 onChange={(e) => updateForm({ reference_no: e.target.value })} />

@@ -303,6 +303,10 @@ export interface SalesPaymentCollectionItem {
   amount_inr: string;
   payment_date: string;
   method: 'NEFT' | 'RTGS' | 'UPI' | 'Cheque' | 'Cash';
+  /** "UPI (PhonePe)" */
+  method_label: string;
+  upi_app: string;
+  paid_to: string;
   reference_no: string;
   status: 'Collected' | 'Pending Verification' | 'Verified';
   notes: string;
@@ -851,5 +855,5 @@ export interface LeadPaymentSummary {
   remaining_inr: string | null;
   advance_due_inr: string | null;
   paid_percent: number | null;
-  payments: Array<{ id: number; number: string; amount_inr: string; date: string; method: string; reference_no: string; status: string }>;
+  payments: Array<{ id: number; number: string; amount_inr: string; date: string; method: string; paid_to: string; reference_no: string; status: string }>;
 }

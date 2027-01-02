@@ -11,6 +11,7 @@ interface ReceivablePayment {
   amount_inr: string;
   payment_date: string;
   method: string;
+  paid_to: string;
   reference_no: string;
   payment_type: string;
   status: string;
@@ -116,8 +117,8 @@ export function AdminReceivablesPage() {
   const q = search.trim().toLowerCase();
   const match = (...vals: string[]) => !q || vals.some((v) => (v || '').toLowerCase().includes(q));
   const deals = useMemo(() => (data?.deals || []).filter((d) => match(d.lead_code, d.lead_title, d.company_name, d.salesperson)), [data, q]);
-  const pending = useMemo(() => (data?.pending || []).filter((p) => match(p.number, p.customer_name, p.lead_code, p.reference_no, p.recorded_by_name)), [data, q]);
-  const verified = useMemo(() => (data?.recently_verified || []).filter((p) => match(p.number, p.customer_name, p.lead_code, p.reference_no)), [data, q]);
+  const pending = useMemo(() => (data?.pending || []).filter((p) => match(p.number, p.customer_name, p.lead_code, p.reference_no, p.paid_to, p.recorded_by_name)), [data, q]);
+  const verified = useMemo(() => (data?.recently_verified || []).filter((p) => match(p.number, p.customer_name, p.lead_code, p.reference_no, p.paid_to)), [data, q]);
   const outstanding = deals.filter((d) => Number(d.remaining_inr || 0) > 0).length;
 
   if (!data && !error) return <LoadingState label="Loading receivables…" />;
@@ -139,8 +140,8 @@ export function AdminReceivablesPage() {
       ),
     },
     {
-      key: 'how', header: 'Mode & reference', width: '20%',
-      render: (p: ReceivablePayment) => <div><div className="im-cell-main">{p.method}</div><div className="im-cell-sub num">{p.reference_no || 'No reference'}</div></div>,
+      key: 'how', header: 'Mode & account', width: '20%',
+      render: (p: ReceivablePayment) => <div><div className="im-cell-main">{p.method}</div>{p.paid_to && <div className="im-cell-sub">to <strong>{p.paid_to}</strong></div>}<div className="im-cell-sub num">{p.reference_no || 'No reference'}</div></div>,
     },
     { key: 'by', header: 'Recorded by', width: '14%', render: (p: ReceivablePayment) => <span className="im-cell-sub">{p.recorded_by_name || '—'}</span> },
     { key: 'amt', header: 'Amount', width: '12%', align: 'right' as const, render: (p: ReceivablePayment) => <Money value={p.amount_inr} className="recv-amt" /> },
@@ -301,7 +302,7 @@ export function AdminReceivablesPage() {
           <div style={{ display: 'grid', gap: 14 }}>
             <p className="im-modal-text">
               Confirm <strong>{inr(verifying.amount_inr)}</strong> from <strong>{verifying.customer_name}</strong> by {verifying.method}
-              {verifying.reference_no ? <> (ref <span className="num">{verifying.reference_no}</span>)</> : ''} on {verifying.payment_date} has reached the bank.
+              {verifying.reference_no ? <> (ref <span className="num">{verifying.reference_no}</span>)</> : ''} on {verifying.payment_date} has reached {verifying.paid_to ? <><strong>{verifying.paid_to}</strong>’s account</> : 'the bank'}.{!verifying.reference_no && ' No reference number was given, so match the amount and date.'}
             </p>
             <div className="field">
               <label htmlFor="verify-note">Note (optional)</label>

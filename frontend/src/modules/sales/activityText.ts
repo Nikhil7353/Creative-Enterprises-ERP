@@ -51,6 +51,7 @@ const TEMPLATES: Record<string, string> = {
   SET_DELIVERY_DATE: 'set the delivery date on {r}',
   SET_SALES_TARGET: 'set the {r}',
   CHANGE_WORK_STEP: 'moved the order forward on {r}',
+  EDIT_PAYMENT_DETAILS: 'updated the payment details of {r}',
   ADD_LEAD_NOTE: 'added a note on {r}',
   KEEP_LEAD_OPEN: 'kept {r} open',
   SCHEDULE_FOLLOWUP: 'scheduled a follow-up: {r}',

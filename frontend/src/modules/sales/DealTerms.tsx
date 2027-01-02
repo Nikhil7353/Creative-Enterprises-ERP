@@ -7,6 +7,7 @@ import { useToast } from '../../context/ToastContext';
 import { CustomDatePicker, Modal } from '../../components/ui';
 import type { LeadItem, LeadPaymentSummary } from '../../types/erp';
 import { formatDate } from './leadUi';
+import { PaidToField, UpiAppField } from './PaymentAccount';
 
 export const DEAL_STAGES = ['Negotiation', 'Won'];
 const QUICK_PERCENTS = [10, 25, 30, 50, 100];
@@ -31,6 +32,8 @@ export interface DealState {
   recvAmount: string;
   recvMethod: string;
   recvRef: string;
+  recvApp: string;
+  recvTo: string;
   recvDate: string;
   deliveryDate: string;
 }
@@ -49,6 +52,8 @@ export function initialDeal(lead: LeadItem): DealState {
     recvAmount: '',
     recvMethod: 'UPI',
     recvRef: '',
+    recvApp: '',
+    recvTo: '',
     recvDate: todayLocal(),
     deliveryDate: lead.estimated_delivery_date || '',
   };
@@ -66,7 +71,7 @@ export function dealProblems(d: DealState, lead: LeadItem, withReceived: boolean
     const amt = num(d.recvAmount);
     if (amt <= 0) e.recvAmount = 'Enter the amount received.';
     else if (already + amt > deal + 0.001) e.recvAmount = `More than the ${inr(Math.max(deal - already, 0))} still remaining.`;
-    if (d.recvMethod !== 'Cash' && !d.recvRef.trim()) e.recvRef = 'Enter the UTR / cheque / UPI reference.';
+    if (!d.recvTo.trim()) e.recvTo = d.recvMethod === 'Cash' ? 'Say who took the cash.' : 'Say whose account received the money.';
     if (d.recvDate && d.recvDate > todayLocal()) e.recvDate = 'The payment date can’t be in the future.';
   }
   if (d.deliveryDate && d.deliveryDate < todayLocal() && d.deliveryDate !== lead.estimated_delivery_date) e.deliveryDate = 'The delivery date can’t be in the past.';
@@ -79,7 +84,10 @@ export function dealPayload(d: DealState, withReceived: boolean, won: boolean) {
   if (d.mode === 'amount' && d.asked !== '') body.advance_asked_inr = d.asked;
   if (won) body.estimated_delivery_date = d.deliveryDate || null;
   if (withReceived && d.recvAmount !== '') {
-    body.received = { amount_inr: d.recvAmount, method: d.recvMethod, reference_no: d.recvRef.trim(), payment_date: d.recvDate };
+    body.received = {
+      amount_inr: d.recvAmount, method: d.recvMethod, reference_no: d.recvRef.trim(), payment_date: d.recvDate,
+      upi_app: d.recvMethod === 'UPI' ? d.recvApp : '', paid_to: d.recvTo.trim(),
+    };
   }
   return body;
 }
@@ -90,7 +98,7 @@ export function dealServerErrors(err: unknown): Record<string, string> {
   const map: Record<string, string> = {
     deal_value_inr: 'dealValue', advance_percent: 'advance', advance_asked_inr: 'advance',
     received_amount_inr: 'recvAmount', received_reference_no: 'recvRef', received_payment_date: 'recvDate', received_method: 'recvRef',
-    estimated_delivery_date: 'deliveryDate',
+    estimated_delivery_date: 'deliveryDate', paid_to: 'recvTo', upi_app: 'recvTo',
   };
   const out: Record<string, string> = {};
   Object.entries(err.data as Record<string, unknown>).forEach(([k, v]) => {
@@ -191,8 +199,11 @@ export function DealTermsFields({ lead, value, onChange, errors, withReceived, w
                 {METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
               </select>
             </div>
+            {d.recvMethod === 'UPI' && <UpiAppField id="deal-upi-app" value={d.recvApp} onChange={(recvApp) => set({ recvApp })} />}
+            <PaidToField id="deal-paid-to" value={d.recvTo} cash={d.recvMethod === 'Cash'} required={Boolean(d.recvAmount)}
+              error={errors.recvTo} onChange={(recvTo) => set({ recvTo })} />
             <div className="field">
-              <label htmlFor="deal-ref">UTR / cheque / UPI ref{d.recvMethod !== 'Cash' && d.recvAmount ? ' *' : ''}</label>
+              <label htmlFor="deal-ref">UTR / cheque / UPI ref <span className="muted">(optional)</span></label>
               <input id="deal-ref" className="input" value={d.recvRef} aria-invalid={Boolean(errors.recvRef)}
                 onChange={(e) => set({ recvRef: e.target.value })} placeholder="e.g. UTR123456789" />
               {errors.recvRef && <div className="field-error">{errors.recvRef}</div>}
@@ -278,7 +289,7 @@ export function DealSummaryCard({ lead, onUpdated }: { lead: LeadItem; onUpdated
           {s.payments.slice(0, 4).map((p) => (
             <li key={p.id}>
               <span className="num">{p.date}</span>
-              <span>{p.method}{p.reference_no ? ` · ${p.reference_no}` : ''}</span>
+              <span>{p.method}{p.paid_to ? ` to ${p.paid_to}` : ''}{p.reference_no ? ` · ${p.reference_no}` : ''}</span>
               <span className="num ok">{inr(num(p.amount_inr))}</span>
               <span className={`deal-status ${p.status === 'Verified' ? 'ok' : 'wait'}`}>{p.status === 'Verified' ? 'Verified' : 'Pending'}</span>
             </li>

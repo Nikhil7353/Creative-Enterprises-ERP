@@ -633,6 +633,8 @@ class SalesPaymentCollection(models.Model):
         ("Cash", "Cash"),
     ]
 
+    UPI_APP_CHOICES = [(app, app) for app in ("PhonePe", "Google Pay", "Paytm", "BHIM", "Other")]
+
     STATUS_COLLECTED = "Collected"
     STATUS_PENDING = "Pending Verification"
     STATUS_VERIFIED = "Verified"
@@ -652,6 +654,9 @@ class SalesPaymentCollection(models.Model):
     payment_date = models.DateField(default=get_effective_today)
     method = models.CharField(max_length=24, choices=METHOD_CHOICES, default="NEFT")
     reference_no = models.CharField(max_length=80, blank=True)
+    upi_app = models.CharField(max_length=16, choices=UPI_APP_CHOICES, blank=True, default="")
+    # Whose account the money reached, or who took the cash: a name only, never an account number.
+    paid_to = models.CharField(max_length=80, blank=True, default="")
     status = models.CharField(max_length=24, choices=STATUS_CHOICES, default=STATUS_COLLECTED, db_index=True)
     notes = models.TextField(blank=True)
     recorded_by = models.ForeignKey(
@@ -666,6 +671,11 @@ class SalesPaymentCollection(models.Model):
 
     class Meta:
         ordering = ["-payment_date", "-id"]
+
+    @property
+    def method_label(self) -> str:
+        """"UPI (PhonePe)" when the app is known, else just the mode."""
+        return f"{self.method} ({self.upi_app})" if self.upi_app else self.method
 
     def __str__(self) -> str:
         return f"{self.collection_number} - {self.customer.name} (INR {self.amount_inr})"

@@ -5,6 +5,7 @@ from django.db.models import Q
 from rest_framework import serializers
 
 from .phone import find_contact_by_phone, is_valid_phone, last10
+from .payment_details import clean_paid_to, clean_upi_app, refuse_double_entry
 from .scoping import contacts_for, leads_for
 
 from core.models import get_effective_today
@@ -541,6 +542,9 @@ class SalesPaymentCollectionSerializer(serializers.ModelSerializer):
             "amount_inr",
             "payment_date",
             "method",
+            "method_label",
+            "upi_app",
+            "paid_to",
             "reference_no",
             "status",
             "notes",
@@ -575,6 +579,21 @@ class SalesPaymentCollectionSerializer(serializers.ModelSerializer):
             errors["payment_date"] = "The payment date cannot be in the future."
         if errors:
             raise serializers.ValidationError(errors)
+        return self._clean_details(attrs)
+
+    def _clean_details(self, attrs):
+        method = attrs.get("method", getattr(self.instance, "method", "NEFT"))
+        if "upi_app" in attrs or "method" in attrs:
+            attrs["upi_app"] = clean_upi_app(attrs.get("upi_app", getattr(self.instance, "upi_app", "")), method)
+        if "paid_to" in attrs:
+            attrs["paid_to"] = clean_paid_to(attrs["paid_to"])
+            if not attrs["paid_to"]:
+                raise serializers.ValidationError({"paid_to": "Say whose account received the money."})
+        if self.instance is None and not attrs.get("reference_no", "").strip():
+            refuse_double_entry(
+                customer_id=attrs["customer"].id, amount=attrs["amount_inr"], method=method, field="reference_no",
+                paid_on=attrs.get("payment_date") or get_effective_today(),
+            )
         return attrs
 
 

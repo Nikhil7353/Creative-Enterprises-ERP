@@ -14,6 +14,7 @@ from core.models import get_effective_today
 from core.services import log_audit
 
 from .models import Lead, SalesPaymentCollection
+from .payment_details import clean_paid_to, clean_upi_app, refuse_double_entry, refuse_reference_in_use
 
 CENT = Decimal("0.01")
 MAX_VALUE = Decimal("1000000000000")
@@ -94,17 +95,24 @@ def validate_deal(lead: Lead, data: dict) -> dict:
             if method not in METHODS:
                 raise ValidationError({"received_method": f"Payment mode must be one of: {', '.join(sorted(METHODS))}."})
             reference = (received.get("reference_no") or "").strip()
-            if method != "Cash" and not reference:
-                raise ValidationError({"received_reference_no": "Enter the UTR / cheque / UPI reference."})
-            if reference and SalesPaymentCollection.objects.filter(reference_no__iexact=reference).exists():
-                raise ValidationError({"received_reference_no": "This reference is already recorded against another payment."})
+            refuse_reference_in_use(reference, "received_reference_no")
+            paid_to = clean_paid_to(received.get("paid_to"))
+            if "paid_to" in received and not paid_to:
+                raise ValidationError({"paid_to": "Say whose account received the money."})
             try:
                 paid_on = date.fromisoformat(received.get("payment_date")) if received.get("payment_date") else get_effective_today()
             except ValueError:
                 raise ValidationError({"received_payment_date": "Use the date format YYYY-MM-DD."})
             if paid_on > get_effective_today():
                 raise ValidationError({"received_payment_date": "The payment date can't be in the future."})
-            out["received"] = {"amount_inr": amount, "method": method, "reference_no": reference, "payment_date": paid_on}
+            if not reference:
+                refuse_double_entry(
+                    customer_id=lead.company_id, amount=amount, paid_on=paid_on, method=method, field="received_reference_no"
+                )
+            out["received"] = {
+                "amount_inr": amount, "method": method, "reference_no": reference, "payment_date": paid_on,
+                "upi_app": clean_upi_app(received.get("upi_app"), method), "paid_to": paid_to,
+            }
     return out
 
 
@@ -159,6 +167,8 @@ def apply_deal(lead: Lead, clean: dict, user) -> SalesPaymentCollection | None:
         payment_date=received["payment_date"],
         method=received["method"],
         reference_no=received["reference_no"],
+        upi_app=received["upi_app"],
+        paid_to=received["paid_to"],
         status=SalesPaymentCollection.STATUS_PENDING,
         notes="Advance recorded from the lead's Change Stage form.",
         recorded_by=user,
@@ -171,7 +181,8 @@ def apply_deal(lead: Lead, clean: dict, user) -> SalesPaymentCollection | None:
         entity_id=lead.id,
         entity_label=f"{lead.lead_code} — {lead.title}",
         action="RECORD_PAYMENT_COLLECTION",
-        new_state=f"₹{collection.amount_inr:,.2f} via {collection.method} · {collection.collection_number}",
+        new_state=f"₹{collection.amount_inr:,.2f} via {collection.method_label}"
+        + (f" to {collection.paid_to}" if collection.paid_to else "") + f" · {collection.collection_number}",
         reason=collection.reference_no,
         is_demo=False,
     )
@@ -203,7 +214,8 @@ def payment_summary(lead: Lead) -> dict | None:
                 "number": r.collection_number,
                 "amount_inr": str(r.amount_inr),
                 "date": r.payment_date.isoformat(),
-                "method": r.method,
+                "method": r.method_label,
+                "paid_to": r.paid_to,
                 "reference_no": r.reference_no,
                 "status": r.status,
             }
