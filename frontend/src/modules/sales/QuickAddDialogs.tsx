@@ -137,9 +137,11 @@ export function QuickSourceModal({ open, initialName, onClose, onCreated }: {
 
 // ---------------------------------------------------------------- Add New Contact
 
-export function QuickContactModal({ open, initialName, company, companyName, companyType, knownContacts, onClose, onCreated, onUseExisting }: {
+export function QuickContactModal({ open, initialName, company, companyName, companyType, knownContacts, asOther = false, onClose, onCreated, onUseExisting }: {
   open: boolean;
   initialName: string;
+  /** Opened from "Other contacts", so it does not become the primary contact. */
+  asOther?: boolean;
   company: string;
   companyName: string;
   companyType: CompanyType;
@@ -189,7 +191,7 @@ export function QuickContactModal({ open, initialName, company, companyName, com
         company_type: companyType,
         is_primary: true,
       });
-      showSuccess(`${created.full_name} added and selected as the primary contact.`);
+      showSuccess(`${created.full_name} added${asOther ? ' to other contacts' : ' and selected as the primary contact'}.`);
       onCreated(created);
     } catch (err) {
       const phoneMsg = fieldError(err, 'phone');
@@ -215,7 +217,7 @@ export function QuickContactModal({ open, initialName, company, companyName, com
       <form onSubmit={submit} style={{ display: 'grid', gap: 14 }}>
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
           {company || companyName.trim()
-            ? <>Saved under <strong>{companyName || 'the selected company'}</strong> and selected as this lead’s primary contact.</>
+            ? <>Saved under <strong>{companyName || 'the selected company'}</strong> and added as this lead’s {asOther ? 'other' : 'primary'} contact.</>
             : 'No company chosen yet; the contact is saved on its own and can be linked later.'}
         </p>
         <div className="form-grid">

@@ -236,6 +236,7 @@ export function SalesLeadsPage() {
   const { sources: SOURCES, add: addSource } = useLeadSources();
   const [quickSource, setQuickSource] = useState<string | null>(null);
   const [quickContact, setQuickContact] = useState<string | null>(null);
+  const [quickContactIsOther, setQuickContactIsOther] = useState(false); // opened from "Other contacts"
   const [newCompanyModalOpen, setNewCompanyModalOpen] = useState(false);
   const [savingCompany, setSavingCompany] = useState(false);
   const [companySearchLoading, setCompanySearchLoading] = useState(false);
@@ -267,14 +268,7 @@ export function SalesLeadsPage() {
         is_active: true,
       });
       setCompanies((prev) => [created, ...prev]);
-      setForm((prev) => ({
-        ...prev,
-        company: String(created.id),
-        company_name: created.name,
-        company_type: created.company_type,
-        contact: '',
-        additional_contacts: [],
-      }));
+      pickCompany(created, String(created.id));
       setNewCompanyModalOpen(false);
       setNewCompanyForm({ name: '', code: '', company_type: 'Industrial', city: 'Pune', phone: '', email: '' });
       showSuccess(`${created.name} added & selected.`);
@@ -607,6 +601,41 @@ export function SalesLeadsPage() {
       expected_close_date: '',
     });
     setModalOpen(true);
+  }
+
+  /** Who to talk to at a company: its saved contact, else the company's own details, else the person on its latest lead. */
+  function contactFor(company: CompanyItem) {
+    const theirs = contacts.filter((c) => c.company === company.id);
+    const saved = theirs.find((c) => c.is_primary) || theirs[0];
+    if (saved) return { contact: String(saved.id), contact_name: saved.full_name, contact_phone: saved.phone, contact_email: saved.email };
+    if (company.contact_person || company.phone) {
+      return { contact: '', contact_name: company.contact_person || '', contact_phone: company.phone || '', contact_email: company.email || '' };
+    }
+    const last = leads
+      .filter((l) => l.company === company.id && (l.contact_name || l.contact_phone))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+    return { contact: '', contact_name: last?.contact_name || '', contact_phone: last?.contact_phone || '', contact_email: last?.contact_email || '' };
+  }
+
+  function addOtherContact(id: string) {
+    setForm((prev) => (prev.contact === id || prev.additional_contacts.includes(id) ? prev : { ...prev, additional_contacts: [...prev.additional_contacts, id] }));
+  }
+
+  function pickCompany(company: CompanyItem | undefined, value: string) {
+    setForm((prev) => {
+      // A name typed before any company was picked is the salesperson's own; anything else belonged to the old company.
+      const typed = !prev.company && !prev.contact && Boolean(prev.contact_name.trim() || prev.contact_phone.trim());
+      const nobody = { contact: '', contact_name: '', contact_phone: '', contact_email: '' };
+      return {
+        ...prev,
+        company: value,
+        company_name: company ? company.name : prev.company_name,
+        company_type: company ? company.company_type : prev.company_type,
+        additional_contacts: [],
+        ...(typed ? {} : company ? contactFor(company) : nobody),
+      };
+    });
+    setFormErrors(({ contact_name: _name, company_type: _type, ...rest }) => rest);
   }
 
   function updateProductLines(productLines: typeof form.product_lines) {
@@ -1626,14 +1655,7 @@ export function SalesLeadsPage() {
                   searchLoading={companySearchLoading}
                   value={form.company}
                   onChange={(value) => {
-                    const comp = companies.find((c) => String(c.id) === value);
-                    updateForm({
-                      company: value,
-                      company_name: comp ? comp.name : form.company_name,
-                      company_type: comp ? comp.company_type : form.company_type,
-                      contact: '',
-                      additional_contacts: [],
-                    });
+                    pickCompany(companies.find((c) => String(c.id) === value), value);
                   }}
                   options={[
                     ...(form.company && !companies.some((c) => String(c.id) === form.company)
@@ -1695,7 +1717,10 @@ export function SalesLeadsPage() {
                       additional_contacts: form.additional_contacts.filter((id) => id !== value),
                     });
                   }} placeholder="-- Type the contact below --" options={filteredContacts.map((ct) => ({ value: String(ct.id), label: ct.full_name, subtext: ct.phone }))} searchable ariaLabel="Primary contact"
-                  footerAction={{ label: 'Add New Contact', onClick: (searchText) => setQuickContact(searchText || '') }} />
+                  footerAction={{ label: 'Add New Contact', onClick: (searchText) => { setQuickContactIsOther(false); setQuickContact(searchText || ''); } }} />
+                {form.contact && (
+                  <small className="lead-contact-hint">{form.contact_phone ? <>Phone: <strong className="num">{form.contact_phone}</strong></> : 'No phone number saved for this contact'}</small>
+                )}
               </div>
 
               <div className="field">
@@ -1733,6 +1758,7 @@ export function SalesLeadsPage() {
                     .map((ct) => ({ value: String(ct.id), label: ct.full_name, subtext: ct.phone }))}
                   searchable
                   ariaLabel="Add another contact"
+                  footerAction={{ label: 'Add New Contact', onClick: (searchText) => { setQuickContactIsOther(true); setQuickContact(searchText || ''); } }}
                 />
               </div>
 
@@ -1963,6 +1989,7 @@ export function SalesLeadsPage() {
       <QuickContactModal
         open={quickContact !== null}
         initialName={quickContact || ''}
+        asOther={quickContactIsOther}
         company={form.company}
         companyName={form.company_name}
         companyType={form.company_type}
@@ -1970,7 +1997,8 @@ export function SalesLeadsPage() {
         onClose={() => setQuickContact(null)}
         onCreated={(ct) => {
           setContacts((prev) => [ct as unknown as SalesContactItem, ...prev]);
-          setForm((prev) => ({
+          if (quickContactIsOther) addOtherContact(String(ct.id));
+          else setForm((prev) => ({
             ...prev,
             contact: String(ct.id),
             contact_name: ct.full_name,
@@ -1981,7 +2009,8 @@ export function SalesLeadsPage() {
         }}
         onUseExisting={(id) => {
           const ct = contacts.find((c) => c.id === id);
-          if (ct) {
+          if (ct && quickContactIsOther) addOtherContact(String(ct.id));
+          else if (ct) {
             setForm((prev) => ({
               ...prev,
               company: prev.company || (ct.company ? String(ct.company) : ''),
