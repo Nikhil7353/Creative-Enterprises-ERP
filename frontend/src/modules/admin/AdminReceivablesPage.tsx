@@ -302,7 +302,7 @@ export function AdminReceivablesPage() {
           <div style={{ display: 'grid', gap: 14 }}>
             <p className="im-modal-text">
               Confirm <strong>{inr(verifying.amount_inr)}</strong> from <strong>{verifying.customer_name}</strong> by {verifying.method}
-              {verifying.reference_no ? <> (ref <span className="num">{verifying.reference_no}</span>)</> : ''} on {verifying.payment_date} has reached {verifying.paid_to ? <><strong>{verifying.paid_to}</strong>’s account</> : 'the bank'}.{!verifying.reference_no && ' No reference number was given, so match the amount and date.'}
+              {verifying.reference_no ? <> (ref <span className="num">{verifying.reference_no}</span>)</> : ''} on {verifying.payment_date} has reached {verifying.paid_to ? <><strong>{verifying.paid_to}</strong>{verifying.method === 'Cash' ? '' : '’s account'}</> : 'the bank'}.{!verifying.reference_no && verifying.method !== 'Cash' && ' No reference number was given, so match the amount and date.'}
             </p>
             <div className="field">
               <label htmlFor="verify-note">Note (optional)</label>
