@@ -368,9 +368,6 @@ export function SalesDashboardPage() {
         </section>
       )}
 
-      {/* Above the filters: the target is always for the whole month. */}
-      <TeamTargetCard />
-
       <div className="card dash-filters">
         {isPhone ? (
           <div className="dash-filter-row">
@@ -566,6 +563,8 @@ export function SalesDashboardPage() {
           csvFilename="source-wise-leads.csv"
           trend={{ metric: 'source', filters: trendFilters, defaultRange: '12m', emptyText: 'No leads' }}
         />
+        {/* Has its own month arrows; the page filters do not change it. */}
+        <TeamTargetCard />
       </div>
 
       {showTeamLeaderboard && (
