@@ -4,6 +4,7 @@ import shutil
 import tempfile
 from decimal import Decimal
 
+from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APITestCase
@@ -440,3 +441,27 @@ class DesignFlowTests(APITestCase):
         data = self.d.get("/api/design/dashboard/").data
         self.assertEqual((data["counts"]["new"], data["counts"]["late"], data["to_do_total"]), (1, 1, 1))
         self.assertEqual(self.v.get("/api/design/dashboard/").status_code, 403)
+
+
+class OrderProgressFollowsDesignTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("opd", password="x")
+        self.lead = Lead.objects.create(lead_code="LD-OPD", title="Racks", stage="Won", assigned_to=self.user, created_by=self.user)
+        self.jobs = [DesignJob.objects.create(job_code=f"DJ-OPD-{i}", title="Rack", lead=self.lead) for i in range(2)]
+
+    def _move(self, job, status):
+        from design.services import move_order_progress
+
+        job.status = status
+        job.save(update_fields=["status"])
+        move_order_progress(DesignJob.objects.get(pk=job.pk))
+        self.lead.refresh_from_db()
+        return self.lead.work_step
+
+    def test_moves_only_forward_and_waits_for_every_job(self):
+        a, b = self.jobs
+        self.assertEqual(self._move(a, DesignJob.STATUS_IN_PROGRESS), "Design")
+        self.assertEqual(self._move(a, DesignJob.STATUS_READY), "Design")
+        self.assertEqual(self._move(b, DesignJob.STATUS_NOT_NEEDED), "Production")
+        Lead.objects.filter(pk=self.lead.pk).update(work_step="Dispatched")
+        self.assertEqual(self._move(b, DesignJob.STATUS_IN_PROGRESS), "Dispatched")

@@ -182,6 +182,7 @@ def document_data(document) -> dict:
 
 class LeadSerializer(serializers.ModelSerializer):
     value_inr = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    work_progress = serializers.SerializerMethodField()
     company_display_name = serializers.SerializerMethodField()
     contact_display_name = serializers.SerializerMethodField()
     documents = serializers.SerializerMethodField()
@@ -249,6 +250,7 @@ class LeadSerializer(serializers.ModelSerializer):
             "call_attempts",
             "stage_changed_at",
             "estimated_delivery_date",
+            "work_progress",
             "deal_value_inr",
             "advance_percent",
             "advance_asked_inr",
@@ -284,6 +286,11 @@ class LeadSerializer(serializers.ModelSerializer):
                         field_name: "Expected a valid JSON array.",
                     })
         return super().to_internal_value(data)
+
+    def get_work_progress(self, obj):
+        from .work_progress import work_progress
+
+        return work_progress(obj)
 
     def get_documents(self, obj):
         return [document_data(d) for d in obj.documents.all()]

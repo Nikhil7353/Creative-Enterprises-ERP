@@ -25,6 +25,9 @@ import {
 import { api } from '../../api/client';
 import { callByText, shortDateTime } from './indiamart';
 import { QuickContactModal, QuickSourceModal, useLeadSources } from './QuickAddDialogs';
+import { CompanyMatches, LeadOverlapNotice, useCompanyCheck, useLeadOverlap, type CompanyMatch } from './DuplicateCheck';
+import { PaymentReceiptDialog } from './PaymentReceiptDialog';
+import { WorkProgressCard, WorkProgressLine } from './WorkProgress';
 import { LeadDocumentPicker, LeadDocuments } from './LeadDocuments';
 import { LeadDesignCard } from '../design/pages';
 import { LeadTimeline } from './LeadTimeline';
@@ -249,31 +252,30 @@ export function SalesLeadsPage() {
   const { sources: SOURCES, add: addSource } = useLeadSources();
   const [quickSource, setQuickSource] = useState<string | null>(null);
   const [quickContact, setQuickContact] = useState<string | null>(null);
+  const [receiptLead, setReceiptLead] = useState<LeadItem | null>(null);
   const [quickContactIsOther, setQuickContactIsOther] = useState(false); // opened from "Other contacts"
   const [newCompanyModalOpen, setNewCompanyModalOpen] = useState(false);
   const [savingCompany, setSavingCompany] = useState(false);
   const [companySearchLoading, setCompanySearchLoading] = useState(false);
   const [newCompanyForm, setNewCompanyForm] = useState({
     name: '',
-    code: '',
     company_type: 'Industrial' as CompanyType,
     city: 'Pune',
     phone: '',
     email: '',
   });
 
+  const companyCheck = useCompanyCheck(newCompanyForm, newCompanyModalOpen);
+
   async function handleCreateQuickCompany(e: React.FormEvent) {
     e.preventDefault();
     const cleanName = newCompanyForm.name.trim();
-    if (!cleanName) return;
+    if (!cleanName || companyCheck.blocked) return;
     setSavingCompany(true);
     try {
-      const autoCode =
-        newCompanyForm.code.trim().toUpperCase() ||
-        `CUST-${cleanName.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase() || 'NEW'}-${String(Date.now()).slice(-4)}`;
       const created = await api.post<CompanyItem>('/masters/customers/', {
         name: cleanName,
-        code: autoCode,
+        confirm_duplicate: companyCheck.confirmed,
         company_type: newCompanyForm.company_type,
         city: newCompanyForm.city.trim() || 'Pune',
         phone: newCompanyForm.phone.trim(),
@@ -283,10 +285,10 @@ export function SalesLeadsPage() {
       setCompanies((prev) => [created, ...prev]);
       pickCompany(created, String(created.id));
       setNewCompanyModalOpen(false);
-      setNewCompanyForm({ name: '', code: '', company_type: 'Industrial', city: 'Pune', phone: '', email: '' });
-      showSuccess(`${created.name} added & selected.`);
+      setNewCompanyForm({ name: '', company_type: 'Industrial', city: 'Pune', phone: '', email: '' });
+      showSuccess(`${created.name} added as ${created.code} and selected.`);
     } catch (err) {
-      showError(err instanceof Error ? err.message : 'Unable to create company.');
+      if (!companyCheck.take(err)) showError(err instanceof Error ? err.message : 'Unable to create company.');
     } finally {
       setSavingCompany(false);
     }
@@ -542,6 +544,7 @@ export function SalesLeadsPage() {
       case 'stage': openStage(lead); break;
       case 'followup': openFollowup(lead); break;
       case 'quotation': void openCreateQuotation(lead); break;
+      case 'receipt': setReceiptLead(lead); break;
       case 'note': setNoteLead(lead); setNoteText(''); break;
       case 'tags': setTagLead(lead); setTagText((lead.tags || []).join(', ')); break;
       case 'edit': openEdit(lead); break;
@@ -656,6 +659,17 @@ export function SalesLeadsPage() {
     return products.find((item) => String(item.id) === String(productId))?.base_selling_price_inr;
   }
 
+  const overlap = useLeadOverlap({
+    company: form.company, company_name: form.company ? '' : form.company_name, contact_phone: form.contact_phone,
+    company_type: form.company_type, assigned_to: form.assigned_to,
+  }, modalOpen && !editingLead);
+
+  /** Use a company the duplicate check found, instead of typing it again. */
+  function chooseMatch(match: CompanyMatch) {
+    setCompanies((prev) => (prev.some((c) => c.id === match.id) ? prev : [match as unknown as CompanyItem, ...prev]));
+    pickCompany(match as unknown as CompanyItem, String(match.id));
+  }
+
   function updateProductLines(productLines: typeof form.product_lines) {
     const estimatedValue = productLines.reduce((total, line) => total + Number(line.price || (line.custom ? 0 : cataloguePrice(line.product)) || 0) * Number(line.quantity || 0), 0);
     setForm((current) => ({
@@ -672,6 +686,11 @@ export function SalesLeadsPage() {
     if (Object.keys(problems).length) {
       const count = Object.keys(problems).length;
       showError(`${count} required field${count === 1 ? ' is' : 's are'} missing. They are marked in red.`);
+      return;
+    }
+    if (overlap.blocked) {
+      showError('Someone may already be working with this customer. See the note under Customer.');
+      document.querySelector('.lead-form .dup-box')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return;
     }
     setSaving(true);
@@ -696,6 +715,7 @@ export function SalesLeadsPage() {
         contact_phone: form.contact_phone.trim(),
         contact_email: form.contact_email.trim(),
         additional_contacts: form.additional_contacts.map(Number),
+        confirm_duplicate: overlap.confirmed,
         product_lines: productLines,
         product: firstProductLine?.product ?? null,
         quantity: firstProductLine?.quantity ?? '1.000',
@@ -737,6 +757,7 @@ export function SalesLeadsPage() {
       await loadAll();
       setDrawerReloadKey((key) => key + 1);
     } catch (err) {
+      overlap.take(err); // shows who it is, under Customer
       showError(err instanceof Error ? err.message : 'Unable to save lead.');
     } finally {
       setSaving(false);
@@ -1184,6 +1205,7 @@ export function SalesLeadsPage() {
                         <div className="lead-card-code">{ld.lead_code}</div>
                         {ld.indiamart && !ld.indiamart.contacted && ld.stage === 'New' && <LeadSourceLine ld={ld} />}
                         <DealCardLine lead={ld} />
+                        <WorkProgressLine lead={ld} />
                         <DeliveryLine lead={ld} />
                         {isOpenLead(ld) && (
                           <div className="lead-card-next">
@@ -1227,6 +1249,7 @@ export function SalesLeadsPage() {
                   {[ld.company_display_name || 'Prospect', ld.contact_display_name].filter(Boolean).join(' · ')}
                 </div>
                 {renderPhoneLine(ld)}
+                <WorkProgressLine lead={ld} />
                 <DeliveryLine lead={ld} />
                 <div className="lead-mobile-foot">
                   <span className={`lead-stage-chip stage-${STAGE_TONE[ld.stage]}`}>
@@ -1350,6 +1373,7 @@ export function SalesLeadsPage() {
                     <span className={`lead-stage-chip stage-${STAGE_TONE[ld.stage]}`}>
                       <PriorityTag priority={ld.priority} compact /> {ld.stage}
                     </span>
+                    <WorkProgressLine lead={ld} />
                     <DeliveryLine lead={ld} />
                   </>
                 ),
@@ -1595,6 +1619,8 @@ export function SalesLeadsPage() {
               </div>
             </div>
 
+            <WorkProgressCard lead={selectedLead} onUpdated={() => { void loadAll(); setDrawerReloadKey((key) => key + 1); }} />
+
             <DealSummaryCard lead={selectedLead} onUpdated={() => { loadAll(); setDrawerReloadKey((key) => key + 1); }} />
 
             <div className="lead-details-card">
@@ -1802,6 +1828,7 @@ export function SalesLeadsPage() {
                 </>
               )}
             </div>
+            {!editingLead && <LeadOverlapNotice check={overlap} onUse={chooseMatch} />}
           </section>
 
           {/* 2 · Requirement */}
@@ -2063,6 +2090,11 @@ export function SalesLeadsPage() {
         }}
       />
 
+      {receiptLead && (
+        <PaymentReceiptDialog onClose={() => setReceiptLead(null)}
+          target={{ lead: receiptLead.id, leadCode: receiptLead.lead_code, customer: receiptLead.company, customerName: receiptLead.company_display_name || '' }} />
+      )}
+
       {/* Quick Add New Company Modal */}
       <Modal
         open={newCompanyModalOpen}
@@ -2093,16 +2125,6 @@ export function SalesLeadsPage() {
                   { value: 'Domestic', label: 'Domestic', badge: 'Retail' },
                 ]}
                 ariaLabel="New company segment"
-              />
-            </div>
-
-            <div className="field">
-              <label>Company Code (Optional)</label>
-              <input
-                className="input"
-                placeholder="Auto-generated if blank"
-                value={newCompanyForm.code}
-                onChange={(e) => setNewCompanyForm({ ...newCompanyForm, code: e.target.value })}
               />
             </div>
 
@@ -2138,11 +2160,14 @@ export function SalesLeadsPage() {
             </div>
           </div>
 
+          <CompanyMatches check={companyCheck} onUse={(match) => { chooseMatch(match); setNewCompanyModalOpen(false); }} />
+          <p className="muted" style={{ margin: 0, fontSize: 13 }}>The serial number ({newCompanyForm.company_type === 'Domestic' ? 'DO' : 'IN'}-…) is given automatically.</p>
+
           <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="btn btn-secondary" onClick={() => setNewCompanyModalOpen(false)}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary" disabled={savingCompany}>
+            <button type="submit" className="btn btn-primary" disabled={savingCompany || companyCheck.blocked}>
               {savingCompany ? 'Adding...' : 'Create & Select Company'}
             </button>
           </div>

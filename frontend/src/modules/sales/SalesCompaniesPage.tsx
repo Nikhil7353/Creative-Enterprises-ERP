@@ -21,8 +21,9 @@ import {
   formatINR,
   formatINRShort,
 } from '../../components/ui';
+import { CompanyMatches, useCompanyCheck } from './DuplicateCheck';
 import type { CompanyItem, CompanyType, LeadItem, SalesContactItem } from '../../types/erp';
-import {
+import { formatDate,
   PhoneLink,
   STAGE_TONE,
   WhatsAppGlyph,
@@ -64,7 +65,6 @@ const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 function companyFormProblems(form: CompanyForm): Record<string, string> {
   const problems: Record<string, string> = {};
   if (!form.name.trim()) problems.name = 'Enter the company name.';
-  if (!form.code.trim()) problems.code = 'Enter a company code.';
   const gstin = form.gstin.trim().toUpperCase();
   if (gstin && !GSTIN_RE.test(gstin)) problems.gstin = 'A GSTIN has 15 characters, e.g. 27AABCS1429B1Z5.';
   if (form.email.trim() && !EMAIL_RE.test(form.email.trim())) problems.email = 'Enter a valid email.';
@@ -170,14 +170,9 @@ export function SalesCompaniesPage() {
   }, [actionMenu]);
 
   function openCreate(defaultType: CompanyType = 'Industrial') {
-    const nextNum = companies.reduce((highest, company) => {
-      const match = /^CUST-(\d+)$/.exec(company.code);
-      return match ? Math.max(highest, Number(match[1])) : highest;
-    }, 0) + 1;
     setEditing(null);
     setForm({
       ...emptyCompany,
-      code: `CUST-${String(nextNum).padStart(3, '0')}`,
       company_type: defaultType,
     });
     setFormErrors({});
@@ -221,16 +216,21 @@ export function SalesCompaniesPage() {
     });
   }
 
+  const companyCheck = useCompanyCheck(
+    { name: form.name, phone: form.phone, email: form.email, city: form.city, company_type: form.company_type, gstin: form.gstin },
+    modalOpen && !editing,
+  );
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     const problems = companyFormProblems(form);
     setFormErrors(problems);
-    if (Object.keys(problems).length) return;
+    if (Object.keys(problems).length || companyCheck.blocked) return;
     setSaving(true);
     try {
       const payload = {
         ...form,
-        code: form.code.trim().toUpperCase(),
+        code: editing ? editing.code : '', // a new company gets its serial number from the server
         name: form.name.trim(),
         gstin: form.gstin.trim().toUpperCase(),
         credit_limit_inr: Number(form.credit_limit_inr || 0).toFixed(2),
@@ -239,13 +239,13 @@ export function SalesCompaniesPage() {
         await api.patch(`/masters/customers/${editing.id}/`, payload);
         showSuccess(`${payload.name} updated.`);
       } else {
-        await api.post('/masters/customers/', payload);
-        showSuccess(`${payload.company_type} company ${payload.name} created.`);
+        const created = await api.post<CompanyItem>('/masters/customers/', { ...payload, confirm_duplicate: companyCheck.confirmed });
+        showSuccess(`${created.name} added as ${created.code}.`);
       }
       setModalOpen(false);
       await loadCompanies();
     } catch (err) {
-      showError(err instanceof Error ? err.message : 'Unable to save company.');
+      if (!companyCheck.take(err)) showError(err instanceof Error ? err.message : 'Unable to save company.');
     } finally {
       setSaving(false);
     }
@@ -597,6 +597,7 @@ export function SalesCompaniesPage() {
                 ['Legal name', selected.tax_name, false],
                 ['City', [selected.city, selected.state, selected.pincode].filter(Boolean).join(', '), false],
                 ['Account owner', selected.assigned_to_name, false],
+                ['Added by', [selected.created_by_name, selected.created_at ? formatDate(selected.created_at.slice(0, 10)) : ''].filter(Boolean).join(', '), false],
                 ['Registered address', selected.address, true],
                 ['Billing address', sameAddress(selected.billing_address, selected.address) ? 'Same as registered address' : selected.billing_address, true],
                 ['Shipping address', sameAddress(selected.shipping_address, selected.billing_address || selected.address) ? 'Same as billing address' : selected.shipping_address, true],
@@ -683,10 +684,10 @@ export function SalesCompaniesPage() {
                   ariaLabel="Segment"
                 />
               </div>
-              <div className={`field${formErrors.code ? ' has-error' : ''}`}>
-                <label htmlFor="company-code">Company code *</label>
-                <input id="company-code" className="input" value={form.code} onChange={(e) => updateForm({ code: e.target.value })} />
-                <FieldError message={formErrors.code} />
+              <div className="field">
+                <label htmlFor="company-code">Serial number</label>
+                <input id="company-code" className="input" readOnly value={editing ? editing.code : ''}
+                  placeholder={`${form.company_type === 'Domestic' ? 'DO' : 'IN'}-… given when you save`} />
               </div>
               <div className="field">
                 <label htmlFor="company-industry">Industry</label>
@@ -789,9 +790,14 @@ export function SalesCompaniesPage() {
             </div>
           </section>
 
+          <CompanyMatches check={companyCheck} useLabel="Open" onUse={(match) => {
+            setModalOpen(false);
+            setSelected(companies.find((c) => c.id === match.id) || null);
+          }} />
+
           <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving}>
+            <button type="submit" className="btn btn-primary" disabled={saving || companyCheck.blocked}>
               {saving ? 'Saving…' : editing ? 'Save changes' : 'Create company'}
             </button>
           </div>

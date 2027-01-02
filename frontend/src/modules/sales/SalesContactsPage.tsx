@@ -33,6 +33,7 @@ import {
   TabPills,
   ViewToggle,
 } from '../../components/ui';
+import { CompanyMatches, useCompanyCheck, type CompanyMatch } from './DuplicateCheck';
 import type { CompanyItem, CompanyType, FollowUpItem, LeadItem, SalesContactItem } from '../../types/erp';
 import {
   FollowupChip,
@@ -160,7 +161,6 @@ export function SalesContactsPage() {
   const [savingCompany, setSavingCompany] = useState(false);
   const [newCompanyForm, setNewCompanyForm] = useState({
     name: '',
-    code: '',
     company_type: 'Industrial' as CompanyType,
     city: 'Pune',
     phone: '',
@@ -208,18 +208,23 @@ export function SalesContactsPage() {
     }
   }, []);
 
+  const companyCheck = useCompanyCheck(newCompanyForm, newCompanyModalOpen);
+
+  function chooseMatch(match: CompanyMatch) {
+    setCompanies((prev) => (prev.some((c) => c.id === match.id) ? prev : [match as unknown as CompanyItem, ...prev]));
+    setForm((prev) => ({ ...prev, company: String(match.id), company_name_text: '', company_type: match.company_type, city: match.city || prev.city }));
+    setNewCompanyModalOpen(false);
+  }
+
   async function handleCreateQuickCompany(e: React.FormEvent) {
     e.preventDefault();
     const cleanName = newCompanyForm.name.trim();
-    if (!cleanName) return;
+    if (!cleanName || companyCheck.blocked) return;
     setSavingCompany(true);
     try {
-      const autoCode =
-        newCompanyForm.code.trim().toUpperCase() ||
-        `CUST-${cleanName.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase() || 'NEW'}-${String(Date.now()).slice(-4)}`;
       const created = await api.post<CompanyItem>('/masters/customers/', {
         name: cleanName,
-        code: autoCode,
+        confirm_duplicate: companyCheck.confirmed,
         company_type: newCompanyForm.company_type,
         city: newCompanyForm.city.trim() || 'Pune',
         phone: newCompanyForm.phone.trim(),
@@ -237,10 +242,10 @@ export function SalesContactsPage() {
         city: created.city || prev.city,
       }));
       setNewCompanyModalOpen(false);
-      setNewCompanyForm({ name: '', code: '', company_type: 'Industrial', city: 'Pune', phone: '', email: '' });
-      showSuccess(`${created.name} added & selected.`);
+      setNewCompanyForm({ name: '', company_type: 'Industrial', city: 'Pune', phone: '', email: '' });
+      showSuccess(`${created.name} added as ${created.code} and selected.`);
     } catch (err) {
-      showError(err instanceof Error ? err.message : 'Unable to create company.');
+      if (!companyCheck.take(err)) showError(err instanceof Error ? err.message : 'Unable to create company.');
     } finally {
       setSavingCompany(false);
     }
@@ -1201,16 +1206,6 @@ export function SalesContactsPage() {
             </div>
 
             <div className="field">
-              <label>Company Code (Optional)</label>
-              <input
-                className="input"
-                placeholder="Auto-generated if blank"
-                value={newCompanyForm.code}
-                onChange={(e) => setNewCompanyForm({ ...newCompanyForm, code: e.target.value })}
-              />
-            </div>
-
-            <div className="field">
               <label>City</label>
               <input
                 className="input"
@@ -1242,11 +1237,14 @@ export function SalesContactsPage() {
             </div>
           </div>
 
+          <CompanyMatches check={companyCheck} onUse={chooseMatch} />
+          <p className="muted" style={{ margin: 0, fontSize: 13 }}>The serial number ({newCompanyForm.company_type === 'Domestic' ? 'DO' : 'IN'}-…) is given automatically.</p>
+
           <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="btn btn-secondary" onClick={() => setNewCompanyModalOpen(false)}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary" disabled={savingCompany}>
+            <button type="submit" className="btn btn-primary" disabled={savingCompany || companyCheck.blocked}>
               {savingCompany ? 'Adding...' : 'Create & Select Company'}
             </button>
           </div>

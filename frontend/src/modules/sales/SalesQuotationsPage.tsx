@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  BadgeCheck, CalendarClock, CheckCircle2, Clock3, CopyPlus, Download, History, Pencil, Plus, Printer, Send, ThumbsUp, Trash2, Undo2, Users,
+  BadgeCheck, CalendarClock, CheckCircle2, Clock3, CopyPlus, Download, History, Pencil, Plus, Printer, ReceiptIndianRupee, Send, ThumbsUp, Trash2, Undo2, Users,
 } from 'lucide-react';
 import { ApiError, api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
@@ -13,6 +13,8 @@ import type { LeadItem, ProductItem, QuotationItem, UnitItem } from '../../types
 import { QuickProjectModal } from './QuickAddDialogs';
 import { QuotationSettingsPanel } from './QuotationSettingsPanel';
 import { downloadQuotationPdf, quotationFileName } from './quotationPdf';
+import { MoreMenu } from './MoreMenu';
+import { PaymentReceiptDialog } from './PaymentReceiptDialog';
 import { isOwner } from '../../config/rbac';
 import { QuotationDecisionDialog, announceApprovalsChanged, type QuoteDecision } from '../admin/QuotationDecisionDialog';
 import { amountInWords } from './amountInWords';
@@ -129,6 +131,7 @@ export function SalesQuotationsPage() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [savingPdf, setSavingPdf] = useState<number | null>(null);
+  const [receiptQuote, setReceiptQuote] = useState<Quotation | null>(null);
   const [decision, setDecision] = useState<{ quote: Quotation; decision: QuoteDecision } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Quotation | null>(null);
   const [confirmRevise, setConfirmRevise] = useState<Quotation | null>(null);
@@ -555,18 +558,11 @@ export function SalesQuotationsPage() {
             <ThumbsUp size={13} /> Customer accepted
           </button>
         )}
-        {canRevise(quote) && (
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setConfirmRevise(quote)} disabled={busy}
-            title="Change the price or terms as a new version">
-            <CopyPlus size={13} /> Revise
-          </button>
-        )}
-        {canDelete(quote) && (
-          <button type="button" className="btn btn-secondary btn-sm quote-delete-btn" onClick={() => setConfirmDelete(quote)} disabled={busy}
-            aria-label={`Delete draft ${ref(quote)}`} title="Delete this draft">
-            <Trash2 size={13} />{place === 'drawer' && ' Delete'}
-          </button>
-        )}
+        <MoreMenu label={`More options for ${ref(quote)}`} items={[
+          { key: 'receipt', label: 'Payment receipt', icon: <ReceiptIndianRupee size={16} />, onSelect: () => setReceiptQuote(quote) },
+          ...(canRevise(quote) ? [{ key: 'revise', label: 'Revise as new version', icon: <CopyPlus size={16} />, onSelect: () => setConfirmRevise(quote) }] : []),
+          ...(canDelete(quote) ? [{ key: 'delete', label: 'Delete draft', icon: <Trash2 size={16} />, danger: true, onSelect: () => setConfirmDelete(quote) }] : []),
+        ]} />
       </div>
     );
   }
@@ -947,6 +943,10 @@ export function SalesQuotationsPage() {
     {decision && <QuotationDecisionDialog quote={decision.quote} decision={decision.decision} onClose={() => setDecision(null)}
       onDone={(updated) => { replaceQuote(updated); setDecision(null); }} />}
 
+    {receiptQuote && (
+      <PaymentReceiptDialog onClose={() => setReceiptQuote(null)}
+        target={{ lead: receiptQuote.lead, leadCode: receiptQuote.lead_code || '', customer: receiptQuote.customer, customerName: receiptQuote.customer_name }} />
+    )}
     <Modal open={Boolean(confirmDelete)} onClose={() => { if (busyId === null) setConfirmDelete(null); }} title={confirmDelete ? `Delete draft ${ref(confirmDelete)}?` : ''}>
       {confirmDelete && <div style={{ display: 'grid', gap: 14 }}>
         <p style={{ margin: 0 }}>{confirmDelete.title} for {confirmDelete.customer_name}, {rupees(confirmDelete.selling_price_inr)}. This cannot be undone.</p>

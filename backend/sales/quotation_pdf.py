@@ -76,7 +76,18 @@ def _letters() -> frozenset:
         shared = known if shared is None else shared & known
     for name in fonts:
         addMapping(name, 0, 0, name)
+    addMapping("Carlito", 1, 0, "Carlito-Bold")
     return frozenset(shared)
+
+
+def pdf_text(value, cannot_show: str) -> str:
+    """Typed text made safe for the PDF. Letters the fonts cannot show stop it, instead of printing empty boxes."""
+    known = _letters()
+    value = str(value or "").replace("\r\n", "\n").replace("\t", " ").replace("\u2300", "\u00d8")
+    value = "".join(c for c in value if c == "\n" or c.isprintable())
+    if any(ord(c) not in known for c in value if c != "\n"):
+        raise PdfNotPossible(cannot_show)
+    return escape(value).replace("\n", "<br/>")
 
 
 def quotation_pdf(doc: dict) -> bytes:
@@ -92,18 +103,13 @@ def quotation_pdf(doc: dict) -> bytes:
             "The PDF tool is not installed on this computer yet. Run scripts\\migrate.cmd once, then try again."
         ) from exc
 
-    known = _letters()
+    _letters()
 
     def text(value) -> str:
-        """Typed text made safe for the PDF. Letters the fonts cannot show stop it, instead of printing empty boxes."""
-        value = str(value or "").replace("\r\n", "\n").replace("\t", " ").replace("\u2300", "\u00d8")
-        value = "".join(c for c in value if c == "\n" or c.isprintable())
-        if any(ord(c) not in known for c in value if c != "\n"):
-            raise PdfNotPossible(
-                "This quotation has letters (for example Marathi or Hindi) that Download PDF cannot show. "
-                "Press Print and choose “Save as PDF” instead."
-            )
-        return escape(value).replace("\n", "<br/>")
+        return pdf_text(value, (
+            "This quotation has letters (for example Marathi or Hindi) that Download PDF cannot show. "
+            "Press Print and choose “Save as PDF” instead."
+        ))
 
     def style(font="Carlito-Bold", size=9.75, center=False, lead=1.32):
         return ParagraphStyle("q", fontName=font, fontSize=size, leading=size * lead, alignment=TA_CENTER if center else 0)

@@ -1,3 +1,4 @@
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.db.models.deletion import ProtectedError
 from rest_framework import viewsets
@@ -5,9 +6,10 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
-from core.models import ROLE_OWNER, ROLE_PURCHASE, ROLE_SALES, ROLE_STORES
+from core.models import ROLE_OWNER, ROLE_PURCHASE, ROLE_SALES, ROLE_STORES, get_effective_today
 from core.permissions import RoleRequiredPermission, user_has_any_role
 from core.services import log_audit, notify_role
+from .company_identity import describe_match, find_matches, next_company_code, person_name
 from .models import Customer, Item, Product, ProductCategory, ProductImage, ProductPriceChange, StoreLocation, Unit, Vendor
 from .serializers import (
     CustomerLookupSerializer,
@@ -68,7 +70,7 @@ class StoreLocationViewSet(_AuditedMasterMixin, viewsets.ModelViewSet):
 
 
 class CustomerViewSet(_AuditedMasterMixin, viewsets.ModelViewSet):
-    queryset = Customer.objects.select_related("assigned_to").all()
+    queryset = Customer.objects.select_related("assigned_to", "created_by").all()
     serializer_class = CustomerSerializer
     permission_classes = [RoleRequiredPermission]
     allowed_roles = [ROLE_OWNER, ROLE_SALES]
@@ -107,12 +109,50 @@ class CustomerViewSet(_AuditedMasterMixin, viewsets.ModelViewSet):
         except ProtectedError as exc:
             raise ValidationError({"detail": "This company is used by other records and cannot be deleted."}) from exc
 
+    def _matches(self, data):
+        fields = ("name", "phone", "gstin", "email", "city", "company_type")
+        return find_matches(**{f: str(data.get(f) or "") for f in fields}, exclude_id=data.get("exclude") or None)
+
+    @action(detail=False, methods=["post"])
+    def check(self, request):
+        """Companies already in the system that look like the one being typed."""
+        return Response({
+            "matches": [describe_match(m, request.user) for m in self._matches(request.data)],
+            "can_override": user_has_any_role(request.user, [ROLE_OWNER]),
+        })
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        matches = self._matches(serializer.validated_data)
+        owner = user_has_any_role(request.user, [ROLE_OWNER])
+        blocked = any(strong for _, strong, _ in matches) and not owner
+        if matches and (blocked or request.data.get("confirm_duplicate") is not True):
+            first = describe_match(matches[0], request.user)
+            by = "you" if first["created_by_me"] else first["created_by_name"]
+            return Response({
+                "detail": f"{first['name']} ({first['code']}) is already in the system{f', added by {by}' if by else ''}.",
+                "duplicates": [describe_match(m, request.user) for m in matches],
+                "can_confirm": not blocked,
+            }, status=409)
+        self.perform_create(serializer)
+        if matches and not owner:
+            notify_role(
+                role_name=ROLE_OWNER, title=f"Possible double entry: {serializer.instance.name}",
+                message=f"{person_name(request.user)} added {serializer.instance.name}. {matches[0][0].name} ({matches[0][0].code}) was already there.",
+                link_path="/sales/companies", entity_type="Customer", entity_id=serializer.instance.id, is_demo=False,
+            )
+        return Response(serializer.data, status=201)
+
     def perform_create(self, serializer):
         self._check_credit_limit(serializer)
-        extra = {"is_demo": False}
+        extra = {"is_demo": False, "created_by": self.request.user}
         if not serializer.validated_data.get("assigned_to"):
             extra["assigned_to"] = self.request.user
-        obj = serializer.save(**extra)
+        if serializer.validated_data.get("code"):
+            obj = serializer.save(**extra)
+        else:
+            obj = self._save_with_serial(serializer, extra)
         log_audit(
             actor=self.request.user,
             module="masters",
@@ -124,9 +164,22 @@ class CustomerViewSet(_AuditedMasterMixin, viewsets.ModelViewSet):
             is_demo=False,
         )
 
+    @staticmethod
+    def _save_with_serial(serializer, extra):
+        kind = serializer.validated_data.get("company_type") or Customer.COMPANY_TYPE_INDUSTRIAL
+        for attempt in range(5):
+            try:
+                with transaction.atomic():
+                    return serializer.save(**extra, code=next_company_code(kind, get_effective_today()))
+            except IntegrityError:  # two people saved at the same moment: take the next number
+                if attempt == 4:
+                    raise
+
     def perform_update(self, serializer):
         self._check_credit_limit(serializer)
-        obj = serializer.save()
+        # A company keeps its serial number for life.
+        keep = {} if serializer.validated_data.get("code") else {"code": serializer.instance.code}
+        obj = serializer.save(**keep)
         log_audit(
             actor=self.request.user,
             module="masters",

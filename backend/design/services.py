@@ -260,7 +260,19 @@ def refresh_status(job) -> DesignJob:
         job.status = status
         job.ready_at = timezone.now() if status in DesignJob.DONE else None
         job.save(update_fields=["status", "ready_at", "updated_at"])
+        move_order_progress(job)
     return job
+
+
+def move_order_progress(job) -> None:
+    """The progress bar on the won lead follows the design: Design once work starts, Production when every job is done."""
+    from sales.work_progress import move_forward
+
+    lead = job.lead
+    if not lead or job.status == DesignJob.STATUS_NEW:
+        return
+    waiting = lead.design_jobs.exclude(status__in=DesignJob.DONE).exists()
+    move_forward(lead, "Design" if waiting else "Production", None)
 
 
 def check_open(job) -> None:

@@ -28,6 +28,7 @@ const LABELS: Record<string, { title: string; icon: typeof Activity; tone: strin
   REMOVE_LEAD_DOCUMENT: { title: 'Document removed', icon: FileText, tone: 'slate' },
   CHANGE_LEAD_STAGE: { title: 'Stage changed', icon: CircleDot, tone: 'blue' },
   SET_DELIVERY_DATE: { title: 'Delivery date', icon: Truck, tone: 'blue' },
+  CHANGE_WORK_STEP: { title: 'Order progress', icon: CircleDot, tone: 'green' },
   ADD_LEAD_NOTE: { title: 'Note added', icon: MessageSquareText, tone: 'slate' },
   SCHEDULE_FOLLOWUP: { title: 'Follow-up scheduled', icon: CalendarClock, tone: 'orange' },
   RESCHEDULE_FOLLOWUP: { title: 'Follow-up rescheduled', icon: CalendarClock, tone: 'orange' },

@@ -447,6 +447,9 @@ class Lead(models.Model):
     expected_close_date = models.DateField(null=True, blank=True)
     actual_close_date = models.DateField(null=True, blank=True)
     estimated_delivery_date = models.DateField(null=True, blank=True)
+    # How far a won order has come; the steps are in work_progress.py.
+    work_step = models.CharField(max_length=24, default="Order confirmed")
+    work_step_at = models.DateTimeField(null=True, blank=True)
     # Old single document. Files now live in LeadDocument; migration 0018 copied these over.
     document = models.FileField(
         upload_to="lead-documents/%Y/%m/",
