@@ -42,7 +42,8 @@ def serialize_payment(p: SalesPaymentCollection) -> dict:
         "number": p.collection_number,
         "amount_inr": str(p.amount_inr),
         "payment_date": p.payment_date.isoformat(),
-        "method": p.method,
+        "method": p.method_label,
+        "paid_to": p.paid_to,
         "reference_no": p.reference_no,
         "payment_type": p.payment_type,
         "status": p.status,
@@ -183,7 +184,7 @@ class VerifyPaymentView(APIView):
             notify_user(
                 recipient=p.recorded_by,
                 title=f"Payment verified: {p.collection_number}",
-                message=f"₹{p.amount_inr:,.2f} from {p.customer.name} ({p.method} {p.reference_no}) was verified by the Owner.",
+                message=f"₹{p.amount_inr:,.2f} from {p.customer.name} ({f'{p.method_label} {p.reference_no}'.strip()}) was verified by the Owner.",
                 severity=Notification.SEVERITY_INFO,
                 link_path=f"/sales/leads?lead={p.lead_id}" if p.lead_id else "/sales/payments",
                 entity_type="Lead" if p.lead_id else "SalesPaymentCollection",

@@ -58,7 +58,7 @@ export function PaymentReceiptDialog({ target, onClose }: { target: ReceiptFor; 
                     <li key={p.id}>
                       <span>
                         <strong className="num">{formatINR(p.amount_inr)}</strong>
-                        <span className="muted">{formatDate(p.payment_date)} · {p.method}{p.reference_no ? ` · ${p.reference_no}` : ''}</span>
+                        <span className="muted">{formatDate(p.payment_date)} · {p.method_label}{p.paid_to ? ` to ${p.paid_to}` : ''}{p.reference_no ? ` · ${p.reference_no}` : ''}</span>
                         {p.status !== 'Verified' && <span className="receipt-note">Not verified yet. The receipt says it depends on the bank credit.</span>}
                       </span>
                       <button type="button" className="btn btn-primary btn-sm" disabled={saving !== null} onClick={() => void save(p)} aria-label={`Download receipt ${p.collection_number}`}>

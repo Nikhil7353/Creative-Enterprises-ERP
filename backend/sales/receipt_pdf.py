@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from .models import QuotationSettings, SalesPaymentCollection
 from .quotation_pdf import ASSETS, BLUE, PdfNotPossible, _day, _letters, amount_in_words, indian_amount, pdf_text
 
-CANNOT_SHOW = "This receipt has letters (for example Marathi or Hindi) that the PDF cannot show. Write the company or lead name in English letters, then try again."
+CANNOT_SHOW = "This receipt has letters (for example Marathi or Hindi) that the PDF cannot show. Write the company, lead and account names in English letters, then try again."
 
 
 def _so_far(payment) -> Decimal:
@@ -59,7 +59,7 @@ def receipt_pdf(payment) -> bytes:
                   style=TableStyle([*sides, *pad(4, 5), ("BACKGROUND", (0, 0), (-1, -1), BLUE)]))
 
     address = customer.billing_address or customer.address or ", ".join(p for p in (customer.city, customer.pincode) if p)
-    method = payment.method + (f", reference {payment.reference_no}" if payment.reference_no else "")
+    method = payment.method_label + (f", reference {payment.reference_no}" if payment.reference_no else "")
     towards = payment.payment_type
     if lead:
         towards += f" for {lead.title} ({lead.lead_code})"
@@ -75,6 +75,8 @@ def receipt_pdf(payment) -> bytes:
         ("Paid by", text(method)),
         ("Towards", text(towards)),
     ]
+    if payment.paid_to:
+        rows.insert(-1, ("Received by", text(payment.paid_to)))
     details = Table([[P(label, bold), P(value, plain)] for label, value in rows], colWidths=[width * 0.24, width * 0.76],
                     style=TableStyle([*sides, *pad(9, 6), ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#8b98a5")),
                                       ("VALIGN", (0, 0), (-1, -1), "TOP")]))

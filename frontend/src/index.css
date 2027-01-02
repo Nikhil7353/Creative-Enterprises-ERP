@@ -4011,3 +4011,5 @@ button.lead-call-btn, button.lead-contact-btn { padding: 0; font-family: inherit
 .dup-confirm input { flex: none; width: 17px; height: 17px; margin: 1px 0 0; }
 .dup-info { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 13px; color: #475569; }
 .lead-form .dup-box { margin-top: 12px; }
+.pay-details-form { display: grid; gap: 12px; margin-top: 12px; padding: 14px; border: 1px solid #dbe4ec; border-radius: 12px; background: #f8fbfd; }
+.pay-edit-details { justify-self: start; margin-top: 8px; padding: 6px 0; }

@@ -30,7 +30,7 @@ const SEVERITY_TAG: Record<string, string> = { alert: 'late', warning: 'warn', i
 
 interface ReceivablesLite {
   summary: { remaining_inr: string; advance_due_inr: string; advance_due_count: number; pending_count: number; pending_inr: string; received_inr: string };
-  pending: Array<{ id: number; number: string; amount_inr: string; payment_date: string; method: string; reference_no: string; customer_name: string; lead_code: string; recorded_by_name: string }>;
+  pending: Array<{ id: number; number: string; amount_inr: string; payment_date: string; method: string; paid_to: string; reference_no: string; customer_name: string; lead_code: string; recorded_by_name: string }>;
 }
 
 export function AdminOverviewPage() {
@@ -155,7 +155,7 @@ export function AdminOverviewPage() {
                     <span className="ad-kind pay" aria-hidden="true"><IndianRupee size={16} /></span>
                     <div className="ad-row-main">
                       <div className="ad-row-title">Verify payment · {p.customer_name}</div>
-                      <div className="ad-row-sub">{p.method}{p.reference_no ? ` · ${p.reference_no}` : ''}{p.lead_code ? ` · ${p.lead_code}` : ''} · by {p.recorded_by_name || 'Sales'}</div>
+                      <div className="ad-row-sub">{p.method}{p.paid_to ? ` to ${p.paid_to}` : ''}{p.reference_no ? ` · ${p.reference_no}` : ''}{p.lead_code ? ` · ${p.lead_code}` : ''} · by {p.recorded_by_name || 'Sales'}</div>
                     </div>
                     <div className="ad-row-end">
                       <Money value={p.amount_inr} className="ad-row-amount" />

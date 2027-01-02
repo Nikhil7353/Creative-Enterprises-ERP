@@ -33,6 +33,7 @@ from .lead_documents import add_documents, document_response, remove_document, u
 from .followup_rules import CALL_LIMIT, CLOSED_STAGES, calls_since_progress, refresh_next_followup
 from .lead_overlap import find_overlap, needs_confirming, tell_everyone
 from .money import money_by_company, total_of
+from .payment_details import account_names, clean_paid_to, clean_upi_app, refuse_reference_in_use
 from .receipt_pdf import receipt_file
 from .work_progress import WORK_STEPS, set_work_step
 from .scoping import (
@@ -619,8 +620,8 @@ class SalesPaymentCollectionViewSet(viewsets.ModelViewSet):
         "partial_update": [ROLE_OWNER],
         "destroy": [ROLE_OWNER],
     }
-    filterset_fields = ["customer", "lead", "payment_type", "method", "status"]
-    search_fields = ["collection_number", "customer__name", "reference_no", "notes"]
+    filterset_fields = ["customer", "lead", "payment_type", "method", "status", "paid_to"]
+    search_fields = ["collection_number", "customer__name", "reference_no", "paid_to", "notes"]
 
     def get_queryset(self):
         return collections_for(self.request.user, super().get_queryset())
@@ -643,15 +644,50 @@ class SalesPaymentCollectionViewSet(viewsets.ModelViewSet):
                 entity_id=collection.id,
                 entity_label=f"{collection.collection_number} — {collection.customer.name}",
                 action="RECORD_PAYMENT_COLLECTION",
-                new_state=f"INR {collection.amount_inr} via {collection.method} ({collection.payment_type})",
+                new_state=f"INR {collection.amount_inr} via {collection.method_label} ({collection.payment_type})",
                 sales_order_id=collection.sales_order_id,
                 details={
                     "reference_no": collection.reference_no,
+                    "paid_to": collection.paid_to,
                     "payment_type": collection.payment_type,
                     "status": collection.status,
                 },
                 is_demo=False,
             )
+
+    @action(detail=False, methods=["get"])
+    def accounts(self, request):
+        """Account holders' names used before, to pick from."""
+        return Response({"names": account_names()})
+
+    @action(detail=True, methods=["post"])
+    @transaction.atomic
+    def details(self, request, pk=None):
+        """Adds or corrects the reference, UPI app and account name. Sales can until it is verified; the Owner always."""
+        # get_object() checks the payment is in this person's list; the lock is a separate query because that list uses DISTINCT.
+        payment = SalesPaymentCollection.objects.select_for_update().get(pk=self.get_object().pk)
+        if payment.status == SalesPaymentCollection.STATUS_VERIFIED and not sees_all_sales(request.user):
+            raise ValidationError({"detail": "This payment is verified. Ask the Owner to change it."})
+        reference = str(request.data.get("reference_no") or "").strip()[:80]
+        refuse_reference_in_use(reference, "reference_no", exclude_id=payment.pk)
+        new = {
+            "reference_no": reference,
+            "upi_app": clean_upi_app(request.data.get("upi_app"), payment.method),
+            "paid_to": clean_paid_to(request.data.get("paid_to")),
+        }
+        if not new["paid_to"]:
+            raise ValidationError({"paid_to": "Say whose account received the money."})
+        before = {field: getattr(payment, field) for field in new}
+        if new != before:
+            for field, value in new.items():
+                setattr(payment, field, value)
+            payment.save(update_fields=list(new))
+            log_audit(
+                actor=request.user, module="sales_crm", entity_type="SalesPaymentCollection", entity_id=payment.id,
+                entity_label=f"{payment.collection_number} — {payment.customer.name}", action="EDIT_PAYMENT_DETAILS",
+                previous_state=" · ".join(v for v in before.values() if v), new_state=" · ".join(v for v in new.values() if v), is_demo=False,
+            )
+        return Response(self.get_serializer(payment).data)
 
     @action(detail=True, methods=["get"])
     def receipt(self, request, pk=None):
@@ -674,7 +710,7 @@ class SalesPaymentCollectionViewSet(viewsets.ModelViewSet):
         log_audit(
             actor=request.user, module="sales_crm", entity_type="Lead", entity_id=payment.lead_id,
             entity_label=f"{payment.lead.lead_code} — {payment.lead.title}", action="RECORD_PAYMENT_COLLECTION",
-            new_state=f"₹{payment.amount_inr:,.2f} via {payment.method} · {payment.collection_number}",
+            new_state=f"₹{payment.amount_inr:,.2f} via {payment.method_label} · {payment.collection_number}",
             reason=payment.reference_no, is_demo=False,
         )
         return Response(serializer.data)

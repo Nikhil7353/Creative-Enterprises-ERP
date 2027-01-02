@@ -44,7 +44,7 @@ class DealTermsTests(TestCase):
             ({"deal_value_inr": "100000", "advance_mode": "percent", "advance_percent": "120"}, "advance_percent"),
             ({"deal_value_inr": "100000", "advance_mode": "amount", "advance_asked_inr": "150000"}, "advance_asked_inr"),
             ({"deal_value_inr": "100000", "received": {"amount_inr": "120000", "method": "UPI", "reference_no": "X1"}}, "received_amount_inr"),
-            ({"deal_value_inr": "100000", "received": {"amount_inr": "1000", "method": "NEFT"}}, "received_reference_no"),
+            ({"deal_value_inr": "100000", "received": {"amount_inr": "1000", "method": "NEFT", "paid_to": ""}}, "paid_to"),
             ({"deal_value_inr": "100000", "received": {"amount_inr": "1000", "method": "Cash",
               "payment_date": (get_effective_today() + timedelta(days=3)).isoformat()}}, "received_payment_date"),
         ]
