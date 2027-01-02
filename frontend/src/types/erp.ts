@@ -184,6 +184,8 @@ export interface LeadProductItem {
   /** Made-to-order item typed by the salesperson; empty for catalogue lines. */
   custom_name?: string;
   quantity: string;
+  /** Price for this lead only; null means the catalogue price. */
+  unit_price_inr?: string | null;
 }
 
 export interface FollowUpItem {

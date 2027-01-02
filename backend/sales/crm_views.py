@@ -29,7 +29,7 @@ from .crm_serializers import (
     SalesTaskCommentSerializer,
     SalesTaskSerializer,
 )
-from .models import LEAD_VALUE, FollowUp, Lead, LeadSource, SalesContact, SalesPaymentCollection, SalesTask, SalesTaskComment
+from .models import LEAD_VALUE, FollowUp, Lead, LeadProduct, LeadSource, SalesContact, SalesPaymentCollection, SalesTask, SalesTaskComment
 from .deal_terms import apply_deal, validate_deal
 from .lead_documents import add_documents, document_response, remove_document, uploaded_files
 from .followup_rules import CALL_LIMIT, CLOSED_STAGES, calls_since_progress, refresh_next_followup
@@ -51,6 +51,11 @@ def _check_assignee(user, assignee, what="leads", field="assigned_to"):
     """A salesperson can only assign work to themselves; the Owner can assign it to anyone."""
     if assignee and assignee != user and not sees_all_sales(user):
         raise ValidationError({field: f"Only the Owner can assign {what} to someone else."})
+
+
+def _lines_value(product_lines) -> Decimal:
+    """Quantity × price of each line, using this lead's own price where one was given."""
+    return sum((LeadProduct(**line).price_inr * line["quantity"] for line in product_lines), Decimal("0.00")).quantize(Decimal("0.01"))
 
 
 def _next_lead_code() -> str:
@@ -182,10 +187,7 @@ class LeadViewSet(viewsets.ModelViewSet):
                 qty = serializer.validated_data.get("quantity") or Decimal("1.000")
                 extra["estimated_value_inr"] = (product.base_selling_price_inr * qty).quantize(Decimal("0.01"))
             if product_lines and serializer.validated_data.get("estimated_value_inr") in (None, Decimal("0.00")):
-                extra["estimated_value_inr"] = sum(
-                    (line["product"].base_selling_price_inr * line["quantity"] for line in product_lines if line.get("product")),
-                    Decimal("0.00"),
-                ).quantize(Decimal("0.01"))
+                extra["estimated_value_inr"] = _lines_value(product_lines)
 
             lead = serializer.save(**extra)
             log_audit(
@@ -243,10 +245,7 @@ class LeadViewSet(viewsets.ModelViewSet):
             "estimated_value_inr",
             serializer.instance.estimated_value_inr,
         ) in (None, Decimal("0.00")):
-            extra["estimated_value_inr"] = sum(
-                (line["product"].base_selling_price_inr * line["quantity"] for line in product_lines if line.get("product")),
-                Decimal("0.00"),
-            ).quantize(Decimal("0.01"))
+            extra["estimated_value_inr"] = _lines_value(product_lines)
         lead = serializer.save(**extra)
         add_documents(lead, uploaded_files(self.request), self.request.user)
         log_audit(
@@ -1113,13 +1112,12 @@ class SalesDashboardView(APIView):
         prod_map = {}
         for ld in leads_qs:
             val = ld.value_inr or Decimal("0.00")
-            lines = [(line.product, line.quantity) for line in ld.product_lines.all()]
+            lines = [(line.product, line.price_inr * line.quantity) for line in ld.product_lines.all()]
             if not lines and ld.product_id:
-                lines = [(ld.product, ld.quantity)]
+                lines = [(ld.product, ld.product.base_selling_price_inr * ld.quantity)]
             product_values = {}
-            for product, quantity in lines:
+            for product, base_value in lines:
                 product_id = product.id if product else 0
-                base_value = product.base_selling_price_inr * quantity if product else Decimal("0.00")
                 details = product_values.setdefault(
                     product_id,
                     {"product": product, "base_value": Decimal("0.00")},

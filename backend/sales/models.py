@@ -509,6 +509,17 @@ class LeadProduct(models.Model):
         validators=[MinValueValidator(Decimal("0.001"))],
     )
 
+    # The price agreed for this lead only; the catalogue price never changes. Empty means the catalogue price.
+    unit_price_inr = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(Decimal("0.00"))]
+    )
+
+    @property
+    def price_inr(self) -> Decimal:
+        if self.unit_price_inr is not None:
+            return self.unit_price_inr
+        return self.product.base_selling_price_inr if self.product else Decimal("0.00")
+
     @property
     def display_name(self) -> str:
         return self.product.name if self.product else self.custom_name

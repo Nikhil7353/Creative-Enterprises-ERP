@@ -197,7 +197,8 @@ export function SalesQuotationsPage() {
     const singleLine = (lead.product_lines?.length || 0) <= 1;
     const rate = singleLine && Number(lead.estimated_value_inr) > 0
       ? String(roundPaise(Number(lead.estimated_value_inr) / Number(quantity)))
-      : product ? String(Number(product.base_selling_price_inr)) : '';
+      : firstProductLine?.unit_price_inr ? String(Number(firstProductLine.unit_price_inr))
+        : product ? String(Number(product.base_selling_price_inr)) : '';
     return {
       ...blankForm,
       project: companyProjects.length === 1 ? String(companyProjects[0].id) : '',
